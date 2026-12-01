@@ -34,7 +34,7 @@ export function useAdminData(monthDate) {
 
     (async () => {
       try {
-        const [usersSnap, privSnap, ratesSnap, attendanceSnap] = await Promise.all([
+        const [usersSnap, privSnap, ratesSnap, attendanceSnap, statsSnap] = await Promise.all([
           getDocs(collection(db, 'users')),
           getDocs(collection(db, 'userPrivate')),
           getDoc(doc(db, 'settings', 'payroll')),
@@ -43,6 +43,7 @@ export function useAdminData(monthDate) {
             where('date', '>=', `${monthKey}-01`),
             where('date', '<=', `${monthKey}-31`)
           )),
+          getDocs(collection(db, 'publicStats')),
         ]);
         if (cancelled) return;
 
@@ -53,6 +54,14 @@ export function useAdminData(monthDate) {
         const rateByUid = {};
         privSnap.forEach(d => {
           rateByUid[d.id] = Number(d.data().hourlyRate ?? rates.weekdayRate);
+        });
+
+        const statsByUid = {};
+        statsSnap.forEach(d => {
+          const s = d.data();
+          if (s.month === monthKey) {
+            statsByUid[s.uid || d.id] = s;
+          }
         });
 
         const recordsByUid = {};
@@ -86,6 +95,9 @@ export function useAdminData(monthDate) {
 
             const totalHours = weekdayHours + weekendHours;
             const estPay = weekdayHours * weekdayRate + weekendHours * rates.weekendRate;
+            const pubStat = statsByUid[u.uid] || null;
+            const claimedDaysPresent = pubStat ? (Number(pubStat.daysPresent) || 0) : null;
+            const statsMismatch = claimedDaysPresent !== null && claimedDaysPresent > daysPresent;
 
             return {
               uid: u.uid,
@@ -95,6 +107,8 @@ export function useAdminData(monthDate) {
               weekdayRate,
               records,
               daysPresent,
+              claimedDaysPresent,
+              statsMismatch,
               weekdayHours,
               weekendHours,
               totalHours,

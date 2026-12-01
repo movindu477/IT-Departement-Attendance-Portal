@@ -62,6 +62,8 @@ await check('DENY  create attendance owned by someone else',
   assertFails(setDoc(doc(me, 'attendance', `${OTHER}_2026-09-02`), { userId: OTHER })));
 await check("DENY  delete another user's attendance",
   assertFails(deleteDoc(doc(me, 'attendance', `${OTHER}_2026-09-01`))));
+await check('DENY  delete own attendance record (soft-delete only)',
+  assertFails(deleteDoc(doc(me, 'attendance', `${ME}_2026-09-01`))));
 await check('DENY  signed-out read of users',
   assertFails(getDoc(doc(anon, 'users', OTHER))));
 
@@ -106,6 +108,8 @@ await check('ALLOW write own publicStats',
   assertSucceeds(setDoc(doc(me, 'publicStats', ME), { uid: ME, month: '2026-09', daysPresent: 1 })));
 await check('ALLOW create own attendance',
   assertSucceeds(setDoc(doc(me, 'attendance', `${ME}_2026-09-02`), { userId: ME, salary: 100 })));
+await check('ALLOW update own attendance (including soft-delete to Day Off)',
+  assertSucceeds(setDoc(doc(me, 'attendance', `${ME}_2026-09-01`), { userId: ME, status: 'Day Off', hours: '0.00', salary: 0 })));
 
 // --- admin: read-only on attendance, read access to pay data -------------
 await check("DENY  non-admin reads another user's attendance",
@@ -120,6 +124,8 @@ await check('DENY  admin writes any attendance record',
   assertFails(setDoc(doc(admin, 'attendance', `${OTHER}_2026-09-03`), { userId: OTHER, hours: '1.00' })));
 await check("DENY  admin updates another user's attendance",
   assertFails(setDoc(doc(admin, 'attendance', `${OTHER}_2026-09-01`), { userId: OTHER, hours: '9.99' })));
+await check('DENY  admin deletes any attendance record',
+  assertFails(deleteDoc(doc(admin, 'attendance', `${OTHER}_2026-09-01`))));
 await check("ALLOW admin reads another user's userPrivate",
   assertSucceeds(getDoc(doc(admin, 'userPrivate', OTHER))));
 await check("DENY  admin writes another user's userPrivate",

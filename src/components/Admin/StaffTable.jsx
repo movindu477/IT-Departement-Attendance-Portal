@@ -39,7 +39,16 @@ const DailyDetailPanel = ({ staff, monthDate }) => {
 
   return (
     <div className="bg-white/70 border-t border-[#E2E6EC] px-5 py-4">
-      {!hasAnyRecord && (
+      {staff.statsMismatch && (
+        <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3 flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+          <span>
+            Consistency mismatch: <code>publicStats</code> reports {staff.claimedDaysPresent} worked day(s) for {staff.name},
+            but only {staff.daysPresent} worked-day record(s) exist in Firestore.
+          </span>
+        </p>
+      )}
+      {!hasAnyRecord && !staff.statsMismatch && (
         <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
           Nothing submitted for {staff.name} this month — every day below is unlogged.
         </p>
@@ -121,9 +130,11 @@ const StaffRow = ({ staff, index, monthDate, onExport }) => {
     }
   };
 
-  const status = staff.daysPresent > 0
-    ? { label: 'Active', tone: 'bg-[#CFE3FF] text-[#3B82F6]' }
-    : { label: 'No activity', tone: 'bg-[#FDE2B8] text-[#D97706]' };
+  const status = staff.statsMismatch
+    ? { label: `Mismatch (${staff.daysPresent}/${staff.claimedDaysPresent}d)`, tone: 'bg-rose-100 text-rose-700' }
+    : staff.daysPresent > 0
+      ? { label: 'Active', tone: 'bg-[#CFE3FF] text-[#3B82F6]' }
+      : { label: 'No activity', tone: 'bg-[#FDE2B8] text-[#D97706]' };
 
   return (
     <>
@@ -240,6 +251,20 @@ const StaffTable = ({ staff, totals, monthDate, monthKey }) => {
           </div>
         </div>
       </div>
+
+      {staff.some(s => s.statsMismatch) && (
+        <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11.5px] text-rose-700 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+          <span>
+            <strong>Record mismatch:</strong>{' '}
+            {staff
+              .filter(s => s.statsMismatch)
+              .map(s => `${s.name} (${s.daysPresent} found vs ${s.claimedDaysPresent} in publicStats)`)
+              .join(', ')}
+            .
+          </span>
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse min-w-[700px]">

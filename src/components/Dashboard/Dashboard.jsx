@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../firebase';
-import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import AvatarUpload from '../Layout/AvatarUpload';
 import StaffRail from '../Layout/StaffRail';
 import ThemeToggle from '../Layout/ThemeToggle';
@@ -341,32 +341,6 @@ const Dashboard = () => {
     return () => unsubscribe();
   }, [user?.uid]);
 
-  // Automatically clean up database logs from previous months when the real-world month changes
-  useEffect(() => {
-    if (!user?.uid || firestoreLogs.length === 0 || !realDateKey) return;
-
-    const [currentYearStr, currentMonthStr] = realDateKey.split('-');
-
-    // First day of the current real-world month
-    const startOfCurrentMonthKey = `${currentYearStr}-${currentMonthStr}-01`;
-
-    // Filter logs that are older than the current month
-    const oldLogs = firestoreLogs.filter(log => log.date && log.date < startOfCurrentMonthKey);
-
-    if (oldLogs.length > 0) {
-      console.log(`Cleaning up ${oldLogs.length} old logs from previous months...`);
-      oldLogs.forEach(async (oldLog) => {
-        const docId = oldLog.id || `${user.uid}_${oldLog.date}`;
-        try {
-          await deleteDoc(doc(db, 'attendance', docId));
-          console.log(`Successfully cleaned up old log: ${docId}`);
-        } catch (e) {
-          console.error(`Failed to delete old log ${docId}:`, e);
-        }
-      });
-    }
-  }, [firestoreLogs, user?.uid, realDateKey]);
-
   // Helper to get days in month
   const getDaysInMonth = (month, year) => {
     return new Date(year, month + 1, 0).getDate();
@@ -551,26 +525,38 @@ const Dashboard = () => {
     }
   };
 
-  // Delete attendance document
+  // Soft-delete attendance document: keep the document with zero hours and 'Day Off' status
   const handleDelete = async () => {
     if (!selectedDay) return;
     setIsSaving(true);
     const docId = selectedDay.docId || `${user.uid}_${selectedDay.dateKey}`;
+    const payload = {
+      userId: user.uid,
+      date: selectedDay.dateKey,
+      dayOfWeek: selectedDay.dayOfWeek,
+      checkIn: '',
+      checkOut: '',
+      hours: '0.00',
+      salary: 0,
+      reason: '',
+      status: 'Day Off',
+      updatedAt: new Date().toISOString()
+    };
     try {
-      await deleteDoc(doc(db, 'attendance', docId));
-      await publishStats({ date: selectedDay.dateKey, status: 'Absent', hours: '0.00' });
+      await setDoc(doc(db, 'attendance', docId), payload);
+      await publishStats(payload);
       setIsSaving(false);
       setSelectedDay(null);
       setAlert({
         type: 'success',
-        message: `Successfully deleted log for ${selectedDay.dateNum} ${monthNames[currentMonth]}.`
+        message: `Cleared log for ${selectedDay.dateNum} ${monthNames[currentMonth]} (marked as Day Off).`
       });
     } catch (error) {
-      console.error("Error deleting document from Firestore:", error);
+      console.error("Error clearing attendance document in Firestore:", error);
       setIsSaving(false);
       setAlert({
         type: 'error',
-        message: `Failed to delete log: ${error.message || 'Permission denied. Please check your Firestore Security Rules.'}`
+        message: `Failed to clear log: ${error.message || 'Permission denied or connection issue.'}`
       });
     }
   };
@@ -844,15 +830,15 @@ const Dashboard = () => {
         {/* ---------------------------- SCROLL AREA ---------------------------- */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 space-y-4">
 
-          {/* Month-end cleanup warning */}
+          {/* Month-end export reminder */}
           {isLastDayOfMonth && !isBannerDismissed && (
             <div className="bg-[#F2F4F7] border border-white/80 rounded-[20px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
               <div className="flex items-start gap-3">
                 <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-sm font-semibold text-[#1A1D21]">Last day of the month</h4>
+                  <h4 className="text-sm font-semibold text-[#1A1D21]">End-of-month reminder</h4>
                   <p className="text-[11px] text-[#6B7280] mt-0.5">
-                    This month&apos;s records clear at midnight. Download your sheet before then.
+                    Review your attendance and download your monthly timesheet (.xlsx).
                   </p>
                 </div>
               </div>
@@ -1471,12 +1457,12 @@ const Dashboard = () => {
                             {isSaving ? 'Saving...' : 'Save record'}
                           </button>
 
-                          {(renderedDay.docId || renderedDay.checkIn || renderedDay.checkOut || renderedDay.status === 'Day Off') && (
+                          {(renderedDay.status === 'Present' || renderedDay.hours !== '0.00' || renderedDay.checkIn || renderedDay.checkOut || renderedDay.reason) && (
                             <button
                               type="button"
                               onClick={handleDelete}
                               disabled={isSaving}
-                              title="Delete record"
+                              title="Clear record (mark as Day Off)"
                               className="w-11 rounded-xl bg-white border border-slate-200/70 text-rose-500
                                          flex items-center justify-center hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
                             >

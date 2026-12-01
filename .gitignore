@@ -33,6 +33,9 @@ dist-ssr
 scripts/serviceAccountKey.json
 *firebase-adminsdk*.json
 
+# Firestore backups — contains salary/pay data, NEVER commit
+backups/
+
 
 # Firebase emulator artifacts
 firestore-debug.log
