@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Users,
   FolderOpen,
+  Archive,
   Headphones,
   LogOut,
   RefreshCw,
@@ -22,6 +23,7 @@ const PILL_TABS = [
   { label: 'Attendance', to: '/admin/attendance' },
   { label: 'Presence', to: '/admin/presence' },
   { label: 'Reports', to: '/admin/reports' },
+  { label: 'Archives', to: '/admin/archives' },
 ];
 
 const RAIL_ICONS = [
@@ -30,6 +32,7 @@ const RAIL_ICONS = [
   { icon: Home, to: '/admin/payroll', label: 'Payroll Analytics' },
   { icon: Users, to: '/admin/presence', label: 'Presence' },
   { icon: FolderOpen, to: '/admin/reports', label: 'Reports' },
+  { icon: Archive, to: '/admin/archives', label: 'Archives' },
 ];
 
 /**

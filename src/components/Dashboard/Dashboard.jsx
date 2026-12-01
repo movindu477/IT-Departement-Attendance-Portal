@@ -739,6 +739,7 @@ const Dashboard = () => {
     else if (tabKey === 'insights') scrollToId('section-demographics');
     else if (tabKey === 'schedule') scrollToId('section-calendar');
     else if (tabKey === 'workspace') navigate('/team');
+    else if (tabKey === 'archives') navigate('/archives');
   };
 
   const staffIdCode = `#PT-${String(user?.uid || '20458')
@@ -791,6 +792,7 @@ const Dashboard = () => {
               { key: 'insights', label: 'Insights' },
               { key: 'schedule', label: 'Schedule' },
               { key: 'workspace', label: 'Workspace' },
+              { key: 'archives', label: 'Archives' },
             ].map((tab) => {
               const isActive = activeNavTab === tab.key;
               return (
@@ -830,15 +832,15 @@ const Dashboard = () => {
         {/* ---------------------------- SCROLL AREA ---------------------------- */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 space-y-4">
 
-          {/* Month-end export reminder */}
+          {/* Month-end convenience download card (sheets are archived automatically) */}
           {isLastDayOfMonth && !isBannerDismissed && (
             <div className="bg-[#F2F4F7] border border-white/80 rounded-[20px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
               <div className="flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                <FileText className="w-5 h-5 text-[#4A90E2] shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-sm font-semibold text-[#1A1D21]">End-of-month reminder</h4>
+                  <h4 className="text-sm font-semibold text-[#1A1D21]">Monthly timesheet</h4>
                   <p className="text-[11px] text-[#6B7280] mt-0.5">
-                    Review your attendance and download your monthly timesheet (.xlsx).
+                    Your sheet is archived automatically on the 2nd — grab an instant copy here if you want one now, or access past months anytime in Archives.
                   </p>
                 </div>
               </div>

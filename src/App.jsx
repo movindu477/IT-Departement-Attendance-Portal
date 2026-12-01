@@ -8,12 +8,14 @@ import Login from './components/Auth/Login';
 import Register from './components/Auth/Register';
 import Dashboard from './components/Dashboard/Dashboard';
 import TeamPage from './components/Team/TeamPage';
+import ArchivesPage from './components/Archives/ArchivesPage';
 import AdminLayout from './components/Admin/AdminLayout';
 import AdminOverviewPage from './components/Admin/pages/AdminOverviewPage';
 import PayrollAnalyticsPage from './components/Admin/pages/PayrollAnalyticsPage';
 import AttendanceLogPage from './components/Admin/pages/AttendanceLogPage';
 import PresencePage from './components/Admin/pages/PresencePage';
 import ReportsPage from './components/Admin/pages/ReportsPage';
+import AdminArchivesPage from './components/Admin/pages/AdminArchivesPage';
 import { configError } from './firebase';
 import SetupGuide from './components/SetupGuide';
 
@@ -66,6 +68,7 @@ function App() {
               <Route element={<PrivateRoute />}>
                 <Route path="/" element={<RootRoute />} />
                 <Route path="/team" element={<TeamPage />} />
+                <Route path="/archives" element={<ArchivesPage />} />
               </Route>
 
               <Route element={<AdminRoute />}>
@@ -75,6 +78,7 @@ function App() {
                   <Route path="attendance" element={<AttendanceLogPage />} />
                   <Route path="presence" element={<PresencePage />} />
                   <Route path="reports" element={<ReportsPage />} />
+                  <Route path="archives" element={<AdminArchivesPage />} />
                 </Route>
               </Route>
 

@@ -114,6 +114,7 @@ const TeamPage = () => {
                 { key: 'insights', label: 'Insights', to: '/' },
                 { key: 'schedule', label: 'Schedule', to: '/' },
                 { key: 'workspace', label: 'Workspace', to: '/team' },
+                { key: 'archives', label: 'Archives', to: '/archives' },
               ].map((tab) => {
                 const isActive = tab.key === 'workspace';
                 return (

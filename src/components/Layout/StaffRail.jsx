@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   ClipboardList,
   Users,
+  Archive,
   Calendar,
   Target,
   Headphones,
@@ -22,7 +23,7 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
   const { logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const isTeamPage = location.pathname === '/team';
+  const isSubPage = location.pathname === '/team' || location.pathname === '/archives';
 
   const handleNav = (section, path = '/') => {
     if (location.pathname !== path) {
@@ -59,7 +60,7 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
             type="button"
             onClick={() => handleNav('overview', '/')}
             title="Home Overview"
-            className={`${tileBase} ${!isTeamPage && activeSection === 'overview' ? tileActive : tileInactive}`}
+            className={`${tileBase} ${!isSubPage && activeSection === 'overview' ? tileActive : tileInactive}`}
           >
             <Home className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </button>
@@ -68,7 +69,7 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
             type="button"
             onClick={() => handleNav('dashboard', '/')}
             title="Dashboard"
-            className={`${tileBase} ${!isTeamPage && activeSection === 'dashboard' ? tileActive : tileInactive}`}
+            className={`${tileBase} ${!isSubPage && activeSection === 'dashboard' ? tileActive : tileInactive}`}
           >
             <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </button>
@@ -77,7 +78,7 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
             type="button"
             onClick={() => handleNav('attendance', '/')}
             title="Attendance Overview"
-            className={`${tileBase} ${!isTeamPage && activeSection === 'attendance' ? tileActive : tileInactive}`}
+            className={`${tileBase} ${!isSubPage && activeSection === 'attendance' ? tileActive : tileInactive}`}
           >
             <ClipboardList className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </button>
@@ -90,11 +91,19 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
             <Users className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </NavLink>
 
+          <NavLink
+            to="/archives"
+            title="Monthly Archives"
+            className={({ isActive }) => `${tileBase} ${isActive ? tileActive : tileInactive}`}
+          >
+            <Archive className="w-[18px] h-[18px]" strokeWidth={1.9} />
+          </NavLink>
+
           <button
             type="button"
             onClick={() => handleNav('schedule', '/')}
             title="Monthly Schedule & Calendar"
-            className={`${tileBase} ${!isTeamPage && activeSection === 'schedule' ? tileActive : tileInactive}`}
+            className={`${tileBase} ${!isSubPage && activeSection === 'schedule' ? tileActive : tileInactive}`}
           >
             <Calendar className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </button>
@@ -103,7 +112,7 @@ const StaffRail = ({ activeSection = 'dashboard', onSelectSection }) => {
             type="button"
             onClick={() => handleNav('insights', '/')}
             title="Hours & Pace Insights"
-            className={`${tileBase} ${!isTeamPage && activeSection === 'insights' ? tileActive : tileInactive}`}
+            className={`${tileBase} ${!isSubPage && activeSection === 'insights' ? tileActive : tileInactive}`}
           >
             <Target className="w-[18px] h-[18px]" strokeWidth={1.9} />
           </button>

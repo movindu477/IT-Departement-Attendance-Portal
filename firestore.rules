@@ -66,5 +66,13 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow read, write: if isAdmin();
     }
+
+    // Frozen monthly Excel archives - server-written only (Admin SDK bypasses
+    // rules). Staff read their own records; admin reads all (including _team_*).
+    match /monthlyArchives/{archiveId} {
+      allow read: if request.auth != null
+                  && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow write: if false;
+    }
   }
 }

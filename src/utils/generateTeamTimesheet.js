@@ -20,9 +20,8 @@
 //  reminder for staff who have not actually exported their own sheet.
 // -----------------------------------------------------------------
 
-import { saveAs } from 'file-saver';
-import { DEFAULT_RATES } from './payroll';
-import { mondayOf } from './calendarUtils';
+import { DEFAULT_RATES } from './payroll.js';
+import { mondayOf } from './calendarUtils.js';
 
 const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
 const DAY_NAMES  = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -227,6 +226,8 @@ export async function generateTeamTimesheet(monthDate, staff, rates = DEFAULT_RA
 
   const buf = await workbook.xlsx.writeBuffer();
   const fileName = teamTimesheetFileName(monthDate);
+  const fileSaver = await import('file-saver');
+  const saveAs = fileSaver.saveAs ?? fileSaver.default?.saveAs ?? fileSaver.default;
 
   saveAs(
     new Blob([buf], {

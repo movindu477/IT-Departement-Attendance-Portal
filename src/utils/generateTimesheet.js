@@ -19,7 +19,6 @@
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
-import { saveAs } from 'file-saver';
 
 const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
 const DAY_NAMES  = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -174,6 +173,8 @@ export async function generateTimesheet(monthDate, records, user) {
 
   const buf = await workbook.xlsx.writeBuffer();
   const fileName = timesheetFileName(monthDate, user);
+  const fileSaver = await import('file-saver');
+  const saveAs = fileSaver.saveAs ?? fileSaver.default?.saveAs ?? fileSaver.default;
 
   saveAs(
     new Blob([buf], {
