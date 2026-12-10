@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, Download, AlertCircle, Search, ChevronDown } from 'lucide-react';
+import { ChevronRight, Download, AlertCircle, Search } from 'lucide-react';
 import { resolveUserPortrait } from '../Layout/AvatarUpload';
 import { daysInMonth, weekdayIndexOf, weekdayLabelOf, isWeekendIndex } from '../../utils/calendarUtils';
+import { recordMinutes, minutesToHours, formatDuration } from '../../utils/hours';
 
 const BADGE_TONE = {
   green: 'bg-[#CFE3FF] text-[#3B82F6]',
@@ -12,7 +13,8 @@ const BADGE_TONE = {
 
 function dayState(dateKey, record) {
   const weekend = isWeekendIndex(weekdayIndexOf(dateKey));
-  const hours = record ? Number(record.hours) || 0 : 0;
+  const minutes = recordMinutes(record);
+  const hours = minutesToHours(minutes);
   const checkIn = record?.checkIn || '';
   const checkOut = record?.checkOut || '';
   const unclosed = !!checkIn && !checkOut;
@@ -29,7 +31,7 @@ function dayState(dateKey, record) {
     badge = { label: record.status || 'Day off', tone: 'blue' };
   }
 
-  return { weekend, hours, checkIn, checkOut, unclosed, badge, muted, remarks: record?.reason || '' };
+  return { weekend, minutes, hours, checkIn, checkOut, unclosed, badge, muted, remarks: record?.reason || '' };
 }
 
 const DailyDetailPanel = ({ staff, monthDate }) => {
@@ -89,7 +91,7 @@ const DailyDetailPanel = ({ staff, monthDate }) => {
                       )}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-right font-mono">{s.hours > 0 ? s.hours.toFixed(2) : ''}</td>
+                  <td className="px-3 py-2 text-right font-mono" title={s.minutes > 0 ? formatDuration(s.minutes) : undefined}>{s.hours > 0 ? s.hours.toFixed(2) : ''}</td>
                   <td className="px-3 py-2">
                     <span className={`inline-block px-2.5 py-0.5 rounded-[6px] text-[10px] font-medium ${BADGE_TONE[s.badge.tone]}`}>
                       {s.badge.label}
@@ -160,9 +162,9 @@ const StaffRow = ({ staff, index, monthDate, onExport }) => {
               />
             </div>
             <div className="min-w-0">
-              <p className="text-[#1A1D21] font-medium text-[13px] truncate">{staff.name}</p>
+              <p className="text-[#1A1D21] font-medium text-[13px] truncate">{staff.name || '—'}</p>
               <p className="text-[10.5px] text-[#6B7280] truncate">
-                {staff.jobTitle || `P-${String(staff.uid || '10021').slice(0, 5).toUpperCase()}`}
+                {staff.jobTitle || '—'}
               </p>
             </div>
           </div>
@@ -242,12 +244,8 @@ const StaffTable = ({ staff, totals, monthDate, monthKey }) => {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search staff..."
               className="pl-8 pr-3 py-2 rounded-[12px] bg-[#E4E7EC] text-[12px] text-[#1A1D21]
-                         placeholder:text-[#6B7280] focus:outline-none focus:bg-white w-40 transition-colors"
+                         placeholder:text-[#6B7280] focus:outline-none focus:bg-white w-44 transition-colors"
             />
-          </div>
-          <div className="px-3.5 py-2 rounded-[12px] bg-[#E4E7EC] text-[#2C3137] text-[12px] font-medium flex items-center gap-1.5">
-            <span>Today</span>
-            <ChevronDown className="w-3.5 h-3.5 text-[#4B5563]" />
           </div>
         </div>
       </div>

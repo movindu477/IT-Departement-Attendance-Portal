@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
-import { AlignJustify } from 'lucide-react';
 import { daysInMonth, weekdayIndexOf, isWeekendIndex } from '../../utils/calendarUtils';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
+import { recordMinutes, minutesToHours } from '../../utils/hours';
 
 /**
  * "Patient Demographics" equivalent on the Admin dashboard - stepped gradient
@@ -17,7 +17,7 @@ function computeBreakdown(staff, monthDate) {
     const byDate = new Map((s.records || []).map(r => [r.date, r]));
     days.forEach(dateKey => {
       const rec = byDate.get(dateKey);
-      const hours = rec ? Number(rec.hours) || 0 : 0;
+      const hours = minutesToHours(recordMinutes(rec));
       if (hours <= 0) return;
       if (isWeekendIndex(weekdayIndexOf(dateKey))) weekendPresent++;
       else weekdayPresent++;
@@ -49,12 +49,6 @@ const AttendanceBreakdownCard = ({ staff, monthDate }) => {
         <h3 className="text-[16px] font-medium text-[#1A1D21] tracking-tight">
           Staff Demographics
         </h3>
-        <button
-          type="button"
-          className="w-8 h-8 rounded-[10px] bg-[#E4E7EC] hover:bg-[#D8DCE3] text-[#2C3137] flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <AlignJustify className="w-4 h-4" strokeWidth={1.8} />
-        </button>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mt-auto pt-3">

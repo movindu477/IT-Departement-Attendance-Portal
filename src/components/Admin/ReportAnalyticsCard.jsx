@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Flame } from 'lucide-react';
 import { MON_FIRST_LABELS, weekdayLabelOf, weekBlockIndexOf } from '../../utils/calendarUtils';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
+import { recordMinutes, minutesToHours } from '../../utils/hours';
 
 const MODES = ['Daily', 'Weekly', 'Monthly'];
 
@@ -33,7 +34,7 @@ function buildBars(staff, monthDate, mode) {
     const totals = {};
     staff.forEach(s => {
       (s.records || []).forEach(r => {
-        const hours = Number(r.hours) || 0;
+        const hours = minutesToHours(recordMinutes(r));
         if (hours <= 0) return;
         const block = weekBlockIndexOf(r.date, monthDate);
         totals[block] = (totals[block] || 0) + hours;
@@ -47,7 +48,7 @@ function buildBars(staff, monthDate, mode) {
   const totals = Object.fromEntries(MON_FIRST_LABELS.map(l => [l, 0]));
   staff.forEach(s => {
     (s.records || []).forEach(r => {
-      const hours = Number(r.hours) || 0;
+      const hours = minutesToHours(recordMinutes(r));
       if (hours <= 0) return;
       totals[weekdayLabelOf(r.date)] += hours;
     });

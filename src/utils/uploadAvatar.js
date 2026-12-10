@@ -1,5 +1,5 @@
 import { doc, setDoc } from 'firebase/firestore';
-import { supabase } from '../supabase';
+import { requireSupabase } from '../supabase';
 import { db, auth } from '../firebase';
 import { resizeToBlob } from './imageResize';
 
@@ -7,6 +7,7 @@ export async function uploadAvatar(file) {
   const user = auth?.currentUser;
   if (!user) throw new Error('Not signed in');
 
+  const supabase = requireSupabase();
   const blob = await resizeToBlob(file);
   const path = `${user.uid}/avatar.jpg`;
 

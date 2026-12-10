@@ -9,8 +9,13 @@
 //    D  day name (Mon..Sun)
 //    E  In       - clock-in time, TEXT, never summed
 //    F  Out      - clock-out time, TEXT, never summed
-//    G  Hours    - numeric
-//    H  <staff name> - numeric
+//    G  Hours    - numeric DECIMAL hours (minutes / 60), summed by SUM()
+//    H  <staff name> - same value as G
+//
+//  Hour cells hold the unrounded minutes / 60 and are only *displayed* at
+//  2 dp, so every SUM() equals total minutes / 60 exactly and matches the
+//  dashboard. Rounding each cell first would make 5 x 9h59m total 49.90
+//  instead of 49.92.
 //    I  Remarks
 //
 //  Week blocks run Monday -> Sunday. Days falling outside the month
@@ -19,6 +24,7 @@
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
+import { recordMinutes, minutesToHours } from './hours.js';
 
 const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
 const DAY_NAMES  = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -118,7 +124,7 @@ export function buildTimesheetWorkbook(monthDate, records = [], user) {
       const rec = byDate.get(dateKey(day));
       if (!rec) continue;
 
-      const hours = Number(rec.hours) || 0;
+      const hours = minutesToHours(recordMinutes(rec));
 
       ws.getCell(row, COL.IN).value  = rec.checkIn  || '';
       ws.getCell(row, COL.OUT).value = rec.checkOut || '';

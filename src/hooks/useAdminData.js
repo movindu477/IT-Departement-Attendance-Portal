@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { collection, getDocs, query, where, doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { DEFAULT_RATES, isWeekendDateKey } from '../utils/payroll';
+import { recordMinutes, minutesToHours } from '../utils/hours';
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -81,19 +82,22 @@ export function useAdminData(monthDate) {
             const weekdayRate = rateByUid[u.uid] ?? rates.weekdayRate;
 
             let daysPresent = 0;
-            let weekdayHours = 0;
-            let weekendHours = 0;
+            // Accumulate integer minutes; convert to decimal hours once.
+            let weekdayMinutes = 0;
+            let weekendMinutes = 0;
 
             for (const r of records) {
-              const hours = Number(r.hours) || 0;
-              if (r.status === 'Present' && hours > 0) {
+              const mins = recordMinutes(r);
+              if (r.status === 'Present' && mins > 0) {
                 daysPresent++;
-                if (isWeekendDateKey(r.date)) weekendHours += hours;
-                else weekdayHours += hours;
+                if (isWeekendDateKey(r.date)) weekendMinutes += mins;
+                else weekdayMinutes += mins;
               }
             }
 
-            const totalHours = weekdayHours + weekendHours;
+            const weekdayHours = minutesToHours(weekdayMinutes);
+            const weekendHours = minutesToHours(weekendMinutes);
+            const totalHours = minutesToHours(weekdayMinutes + weekendMinutes);
             const estPay = weekdayHours * weekdayRate + weekendHours * rates.weekendRate;
             const pubStat = statsByUid[u.uid] || null;
             const claimedDaysPresent = pubStat ? (Number(pubStat.daysPresent) || 0) : null;

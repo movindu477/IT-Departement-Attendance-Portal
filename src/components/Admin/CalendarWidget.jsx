@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, CalendarCheck2 } from 'lucide-react';
 import { daysInMonth, weekdayIndexOf, weekdayLabelOf } from '../../utils/calendarUtils';
 import { resolveUserPortrait } from '../Layout/AvatarUpload';
+import { recordMinutes, minutesToHours } from '../../utils/hours';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -36,7 +37,7 @@ function buildDayMeta(staff, monthDate) {
       const rec = (s.records || []).find(r => r.date === dateKey);
       if (!rec) return;
 
-      const hours = Number(rec.hours) || 0;
+      const hours = minutesToHours(recordMinutes(rec));
       const isDayOff =
         hours === 0 &&
         Boolean(rec.isDayOff || rec.status === 'Day Off' || rec.status === 'Leave' || rec.reason);

@@ -22,6 +22,7 @@
 
 import { DEFAULT_RATES } from './payroll.js';
 import { mondayOf } from './calendarUtils.js';
+import { recordMinutes, minutesToHours } from './hours.js';
 
 const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
 const DAY_NAMES  = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -127,7 +128,8 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
       staffCols.forEach((sc, idx) => {
         const rec = byDate[idx].get(key);
         if (!rec) return;
-        const hours = Number(rec.hours) || 0;
+        // Unrounded decimal hours - see generateTimesheet.js header.
+        const hours = minutesToHours(recordMinutes(rec));
         if (hours > 0) ws.getCell(row, sc.hoursCol).value = hours;
         if (rec.reason) ws.getCell(row, sc.remarksCol).value = rec.reason;
       });

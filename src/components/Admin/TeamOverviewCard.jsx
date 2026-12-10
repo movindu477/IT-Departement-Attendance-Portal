@@ -1,14 +1,9 @@
 import React from 'react';
-import { Phone, MapPin, Mail, Undo2, Redo2, ShieldCheck } from 'lucide-react';
+import { Mail, Undo2, Redo2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
 
-/**
- * Top-left hero card on the Admin dashboard matching the reference UI card
- * style with the soft sky-blue top-left radial glow, team/department details
- * (without any admin portrait image), and smooth 2.2s animated bottom metrics.
- */
 const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shiftMonth }) => {
   const { user } = useAuth();
   const { isDark } = useTheme();
@@ -23,7 +18,6 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
 
   return (
     <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col justify-between h-full">
-      {/* Soft sky-blue top-left radial glow matching the reference image */}
       <div
         className="pointer-events-none absolute -top-6 -left-6 w-[78%] h-[74%]"
         style={{
@@ -58,30 +52,22 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
         </div>
       </div>
 
-      {/* Middle Team/Admin Details (No image on Admin side) */}
+      {/* Middle Team/Admin Details */}
       <div className="relative z-10 my-3 py-2 px-1">
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 border border-white text-[#2A6CB8] text-[11px] font-medium mb-2.5 shadow-2xs">
           <ShieldCheck className="w-3.5 h-3.5 text-[#4A90E2]" />
           <span>Admin Control Panel</span>
         </div>
 
-        <h4 className="text-[19px] font-semibold text-[#1A1D21] tracking-tight truncate">
-          {user?.name || 'IT Tech Team'}
+        <h4 className="text-[19px] font-semibold text-[#1A1D21] tracking-tight truncate mb-3">
+          {user?.name || '—'}
         </h4>
-        <p className="text-[11.5px] text-[#6B7280] mt-0.5 mb-4 truncate">
-          Department ID: #APIIT-IT
-        </p>
 
         <div className="space-y-2.5 text-[12.5px] text-[#2C3137]">
           <div className="flex items-center gap-2.5">
-            <Phone className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
             <span className="truncate">
               {staffCount} Staff · {onlineCount} Active Now
             </span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <MapPin className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
-            <span className="truncate">APIIT, Sri Lanka</span>
           </div>
           {adminEmail && (
             <div className="flex items-center gap-2.5">

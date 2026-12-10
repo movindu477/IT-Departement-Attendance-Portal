@@ -27,6 +27,7 @@ import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { buildTimesheetWorkbook } from '../src/utils/generateTimesheet.js';
 import { buildTeamWorkbook } from '../src/utils/generateTeamTimesheet.js';
 import { DEFAULT_RATES } from '../src/utils/payroll.js';
+import { recordMinutes, minutesToHours } from '../src/utils/hours.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const JSON_MIME = 'application/json';
@@ -109,7 +110,7 @@ function getServiceSupabase() {
 }
 
 function isWorkedRecord(r) {
-  return r?.status === 'Present' && (Number(r?.hours) || 0) > 0;
+  return r?.status === 'Present' && recordMinutes(r) > 0;
 }
 
 /**
@@ -159,13 +160,14 @@ export async function archiveMonthSheets({
       const weekdayRate = rateByUid[u.uid] ?? rates.weekdayRate;
 
       let daysPresent = 0;
-      let totalHours = 0;
+      let totalMinutes = 0;
       for (const r of records) {
         if (isWorkedRecord(r)) {
           daysPresent++;
-          totalHours += Number(r.hours) || 0;
+          totalMinutes += recordMinutes(r);
         }
       }
+      const totalHours = minutesToHours(totalMinutes);
 
       return {
         uid: u.uid,

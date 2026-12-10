@@ -4,8 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { db } from '../../firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import AvatarUpload from '../Layout/AvatarUpload';
-import StaffRail from '../Layout/StaffRail';
 import ThemeToggle from '../Layout/ThemeToggle';
+import logo2 from '../../assets/images/logo2.png';
 import StatCard from './StatCard';
 import TopAttendance from './TopAttendance';
 import HoursChart from './HoursChart';
@@ -14,6 +14,14 @@ import { useTeam } from '../../hooks/useTeam';
 import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
 import { computeMonthStats } from '../../utils/computeStats';
+import {
+  diffMinutes,
+  recordMinutes,
+  minutesToHours,
+  formatDecimalHours,
+  formatDuration,
+  payForMinutes,
+} from '../../utils/hours';
 import {
   format,
   startOfMonth,
@@ -32,13 +40,12 @@ import {
   CheckCircle2,
   Trash2,
   AlertCircle,
-  Phone,
-  MapPin,
+  Calendar,
   Mail,
   Undo2,
   Redo2,
   AlignJustify,
-  Bell,
+  LogOut,
 } from 'lucide-react';
 
 // Monthly target (160 hrs = standard month)
@@ -52,7 +59,7 @@ const PRESETS = [
 ];
 
 const Dashboard = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { isDark } = useTheme();
 
   // Pay rate now comes from userPrivate/{uid} via AuthContext; the literal is
@@ -91,7 +98,7 @@ const Dashboard = () => {
   const [alert, setAlert] = useState(null); // { type: 'success' | 'error', message: string }
 
   // Roster + presence for the middle panels
-  const { ranked, byActivity, online, loading: teamLoading, error: teamError } = useTeam();
+  const { ranked, loading: teamLoading, error: teamError } = useTeam();
 
   // The record box keeps rendering the last day for the length of the close
   // animation; unmounting immediately would collapse it with no transition.
@@ -283,7 +290,6 @@ const Dashboard = () => {
 
   // Helper to determine day of the week name
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const weekDaysHeader = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   // Update digital live clock every second
   useEffect(() => {
@@ -375,7 +381,9 @@ const Dashboard = () => {
         status: matched ? (matched.status || 'Present') : (isWeekend ? 'Weekend' : 'Absent'),
         checkIn: matched?.checkIn || '',
         checkOut: matched?.checkOut || '',
-        hours: matched?.hours || '0.00',
+        // Minutes are authoritative; `hours` is the derived decimal string.
+        minutes: recordMinutes(matched),
+        hours: formatDecimalHours(recordMinutes(matched)),
         salary: matched?.salary || 0,
         reason: matched?.reason || '',
         docId: matched?.id || null
@@ -386,37 +394,21 @@ const Dashboard = () => {
 
   const daysList = compileDaysList();
 
-  // Excel decimal duration and salary calculation
+  // Duration and day pay for a check-in/check-out pair. Minutes are the
+  // source of truth; decimal hours and pay are derived from them (see
+  // utils/hours.js). `valid` is false when out is not after in.
   const calculateHoursAndSalary = (inStr, outStr) => {
-    if (!inStr || !outStr) return { hours: '0.00', salary: 0 };
-
-    try {
-      // Parse/normalize input strings in real-time
-      const inNormalized = parseAndFormatTime(inStr, '08:30');
-      const outNormalized = parseAndFormatTime(outStr, '17:30');
-
-      const [inH, inM] = inNormalized.split(':').map(Number);
-      const [outH, outM] = outNormalized.split(':').map(Number);
-
-      let diffH = outH - inH;
-      let diffM = outM - inM;
-
-      if (diffM < 0) {
-        diffH -= 1;
-        diffM += 60;
-      }
-
-      // Hours formatted as standard decimal placeholder to match the spreadsheet format (e.g. 9h 30m -> 9.30)
-      const hoursDecimal = diffH + (diffM / 100);
-      const salaryVal = hoursDecimal * hourlyRate;
-
-      return {
-        hours: hoursDecimal.toFixed(2),
-        salary: parseFloat(salaryVal.toFixed(2))
-      };
-    } catch (e) {
-      return { hours: '0.00', salary: 0 };
-    }
+    if (!inStr || !outStr) return { minutes: 0, hours: '0.00', salary: 0, valid: false };
+    const inNormalized = parseAndFormatTime(inStr, '08:30');
+    const outNormalized = parseAndFormatTime(outStr, '17:30');
+    const minutes = diffMinutes(inNormalized, outNormalized);
+    if (minutes === null) return { minutes: 0, hours: '0.00', salary: 0, valid: false };
+    return {
+      minutes,
+      hours: formatDecimalHours(minutes),
+      salary: payForMinutes(minutes, hourlyRate),
+      valid: true,
+    };
   };
 
   useEffect(() => {
@@ -459,12 +451,41 @@ const Dashboard = () => {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!selectedDay) return;
+
+    // No entries for days that haven't happened yet. Today's key is built from
+    // local date components (never toISOString(), which is UTC and would be a
+    // day behind until 05:30 here). Clearing an existing record is still
+    // allowed - see handleDelete - so a stray future entry can be removed.
+    const todayKey = format(new Date(), 'yyyy-MM-dd');
+    if (selectedDay.dateKey > todayKey) {
+      setAlert({
+        type: 'error',
+        message: `${selectedDay.dateNum} ${monthNames[currentMonth]} hasn't happened yet. You can only log attendance for today or earlier.`
+      });
+      return;
+    }
+
     setIsSaving(true);
 
     const isDayOff = status === 'Day Off';
     const cleanIn = isDayOff ? '' : parseAndFormatTime(inTime, '08:30');
     const cleanOut = isDayOff ? '' : parseAndFormatTime(outTime, '17:30');
-    const { hours, salary } = isDayOff ? { hours: '0.00', salary: 0 } : calculateHoursAndSalary(cleanIn, cleanOut);
+    const calc = isDayOff
+      ? { minutes: 0, hours: '0.00', salary: 0, valid: true }
+      : calculateHoursAndSalary(cleanIn, cleanOut);
+
+    // A shift that ends at or before it starts would otherwise save as
+    // negative or zero hours. Overnight shifts cannot be expressed on one
+    // dated record, so reject rather than guess.
+    if (!calc.valid) {
+      setIsSaving(false);
+      setAlert({
+        type: 'error',
+        message: `Check-out (${cleanOut}) must be later than check-in (${cleanIn}) on the same day.`
+      });
+      return;
+    }
+    const { minutes, hours, salary } = calc;
 
     const docName = `${user.uid}_${selectedDay.dateKey}`;
     const payload = {
@@ -473,6 +494,7 @@ const Dashboard = () => {
       dayOfWeek: selectedDay.dayOfWeek,
       checkIn: cleanIn,
       checkOut: cleanOut,
+      minutes: minutes,
       hours: hours,
       salary: salary,
       reason: reason,
@@ -536,6 +558,7 @@ const Dashboard = () => {
       dayOfWeek: selectedDay.dayOfWeek,
       checkIn: '',
       checkOut: '',
+      minutes: 0,
       hours: '0.00',
       salary: 0,
       reason: '',
@@ -563,11 +586,10 @@ const Dashboard = () => {
 
   // Calculate Aggregates
   const totalWorkedDays = daysList.filter(d => d.status === 'Present').length;
-  const totalWorkedMinutes = daysList.reduce((acc, d) => acc + (d.hours !== '0.00' ? parseFloat(d.hours) * 60 : 0), 0);
-  const totalHoursDecimal = daysList.reduce((acc, d) => acc + (d.hours !== '0.00' ? parseFloat(d.hours) : 0), 0).toFixed(2);
+  // Sum integer minutes, then convert once - never sum hours strings.
+  const totalWorkedMinutes = daysList.reduce((acc, d) => acc + d.minutes, 0);
+  const totalHoursDecimal = formatDecimalHours(totalWorkedMinutes);
   const totalSalary = daysList.reduce((acc, d) => acc + d.salary, 0);
-
-  const salaryGoal = HOURS_TARGET * hourlyRate; // goal: 160 hrs at the user's rate
 
   // Working days in the displayed month, and how many have already passed.
   // For a month other than the live one every working day counts as elapsed.
@@ -652,7 +674,7 @@ const Dashboard = () => {
     ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((label, i) => {
       const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
       const match = firestoreLogs.find(l => l.date === dayKey(d));
-      const hours = match ? (parseFloat(match.hours) || 0) : 0;
+      const hours = minutesToHours(recordMinutes(match));
       return { label, value: hours, regular: Math.min(hours, 8), overtime: Math.max(hours - 8, 0) };
     });
 
@@ -670,11 +692,11 @@ const Dashboard = () => {
   const monthLogs = firestoreLogs.filter(l => typeof l.date === 'string' && l.date.startsWith(viewMonthKey));
 
   const overtimeHours = monthLogs.reduce(
-    (a, l) => a + Math.max((parseFloat(l.hours) || 0) - 8, 0), 0
+    (a, l) => a + Math.max(minutesToHours(recordMinutes(l)) - 8, 0), 0
   );
 
   const avgDayLength = totalWorkedDays > 0
-    ? parseFloat(totalHoursDecimal) / totalWorkedDays
+    ? minutesToHours(totalWorkedMinutes) / totalWorkedDays
     : 0;
 
   // Mean check-in across the month, as a punctuality read-out.
@@ -736,21 +758,16 @@ const Dashboard = () => {
   const handleNavAction = (tabKey) => {
     setActiveNavTab(tabKey);
     if (tabKey === 'attendance') scrollToId('section-attendance-overview');
-    else if (tabKey === 'insights') scrollToId('section-demographics');
-    else if (tabKey === 'schedule') scrollToId('section-calendar');
-    else if (tabKey === 'workspace') navigate('/team');
+    else if (tabKey === 'team') navigate('/team');
     else if (tabKey === 'archives') navigate('/archives');
   };
 
-  const staffIdCode = `#PT-${String(user?.uid || '20458')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(0, 5)
-    .toUpperCase()}`;
+  const staffIdCode = user?.uid
+    ? `#PT-${String(user.uid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}`
+    : '—';
 
   return (
-    <div className="h-full w-full flex overflow-hidden bg-[#E2E5EC] text-[#1A1D21]">
-      <StaffRail activeSection={activeNavTab} onSelectSection={handleNavAction} />
-
+    <div className="h-full w-full flex flex-col overflow-hidden bg-[#E2E5EC] text-[#1A1D21]">
       <div className="flex-1 flex flex-col overflow-hidden">
 
         {/* Toast */}
@@ -778,20 +795,20 @@ const Dashboard = () => {
         )}
 
         {/* ------------------------------- HEADER ------------------------------- */}
-        <header className="shrink-0 px-4 sm:px-6 pt-3.5 pb-3 flex items-center justify-between gap-4">
-          {/* Left spacer on desktop so the pill tabs sit dead-center like the reference image */}
-          <div className="hidden lg:flex items-center gap-2 min-w-[120px]">
-            <span className="text-[11px] font-medium text-[#6B7280] truncate">{timeString.split(',')[0]}</span>
+        <header className="shrink-0 px-4 sm:px-6 pt-3.5 pb-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <img src={logo2} alt="APIIT" className="w-8 h-8 object-contain" />
+            <span className="hidden lg:inline text-[11px] font-medium text-[#6B7280] truncate">
+              {timeString.split(',')[0]}
+            </span>
           </div>
 
-          {/* Centered 5-tab navigation bar matching the reference image */}
+          {/* Centered tab navigation */}
           <nav className="flex items-center gap-2 overflow-x-auto no-scrollbar mx-auto">
             {[
               { key: 'dashboard', label: 'Dashboard' },
               { key: 'attendance', label: 'Attendance' },
-              { key: 'insights', label: 'Insights' },
-              { key: 'schedule', label: 'Schedule' },
-              { key: 'workspace', label: 'Workspace' },
+              { key: 'team', label: 'Team' },
               { key: 'archives', label: 'Archives' },
             ].map((tab) => {
               const isActive = activeNavTab === tab.key;
@@ -812,20 +829,19 @@ const Dashboard = () => {
             })}
           </nav>
 
-          {/* Right theme toggle + notification bell + square user avatar */}
-          <div className="flex items-center gap-2.5 shrink-0 min-w-[100px] justify-end">
+          {/* Right theme toggle + user avatar + sign out */}
+          <div className="flex items-center gap-2 shrink-0 justify-end">
             <ThemeToggle />
+            <AvatarUpload size={40} />
             <button
               type="button"
-              onClick={handleExportExcel}
-              title="Download monthly timesheet (.xlsx)"
-              className="relative w-10 h-10 rounded-[12px] bg-[#F2F4F7] border border-white/80 hover:bg-white
-                         flex items-center justify-center text-[#1A1D21] transition-colors cursor-pointer"
+              onClick={logout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="w-10 h-10 rounded-[12px] bg-[#F2F4F7] border border-white/80 hover:bg-white hover:text-rose-600 hover:border-rose-200 flex items-center justify-center text-[#1A1D21] transition-colors cursor-pointer"
             >
-              <Bell className="w-[17px] h-[17px]" strokeWidth={1.9} />
-              <span className="absolute bottom-2 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#4A90E2]" />
+              <LogOut className="w-4 h-4" strokeWidth={1.9} />
             </button>
-            <AvatarUpload size={40} />
           </div>
         </header>
 
@@ -915,7 +931,7 @@ const Dashboard = () => {
 
                 <div className="min-w-0 flex-1 py-2">
                   <h2 className="text-[17px] font-semibold text-[#1A1D21] tracking-tight truncate">
-                    {user?.name || 'Dianne Russell'}
+                    {user?.name || '—'}
                   </h2>
                   <p className="text-[11.5px] text-[#6B7280] mt-0.5 mb-4 truncate">
                     Staff ID: {staffIdCode}
@@ -923,21 +939,20 @@ const Dashboard = () => {
 
                   <div className="space-y-2.5 text-[12px] text-[#2C3137]">
                     <div className="flex items-center gap-2.5">
-                      <Phone className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
                       <span className="truncate">
-                        Rs. {hourlyRate}/hr · {user?.jobTitle || 'Staff'}
+                        Rs. {hourlyRate}/hr{user?.jobTitle ? ` · ${user.jobTitle}` : ''}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5">
-                      <MapPin className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
+                      <Calendar className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
                       <span className="truncate">
-                        APIIT · {monthNames[currentMonth]} {currentYear}
+                        {monthNames[currentMonth]} {currentYear}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5">
                       <Mail className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
-                      <span className="truncate" title={user?.email || ''}>
-                        {user?.email || 'staff@apiit.lk'}
+                      <span className="truncate" title={user?.email || undefined}>
+                        {user?.email || '—'}
                       </span>
                     </div>
                   </div>
@@ -961,7 +976,10 @@ const Dashboard = () => {
 
                 <div>
                   <p className="text-[11px] text-[#4B5563] mb-1 truncate">Monthly Hours</p>
-                  <p className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums">
+                  <p
+                    className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums"
+                    title={`${formatDuration(totalWorkedMinutes)} (${totalHoursDecimal} decimal hours)`}
+                  >
                     {animMonthlyHours.toFixed(2)}
                   </p>
                   <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
@@ -1000,12 +1018,8 @@ const Dashboard = () => {
                   label="Attendance Stability"
                   value={`${gauge1Val}%`}
                   numericValue={gauge1Val}
-                  percentage={gauge1Val > 0 ? gauge1Val : 84}
-                  delta={
-                    workingDaysElapsed > 0
-                      ? `${totalWorkedDays}/${workingDaysElapsed}d`
-                      : '+3.1%'
-                  }
+                  percentage={gauge1Val}
+                  delta={`${totalWorkedDays}/${workingDaysElapsed}d`}
                   isDown={false}
                   onAction={() => scrollToId('section-calendar')}
                 />
@@ -1014,7 +1028,7 @@ const Dashboard = () => {
                   label="Monthly Progress"
                   value={`${gauge2Val}%`}
                   numericValue={gauge2Val}
-                  percentage={gauge2Val > 0 ? gauge2Val : 91}
+                  percentage={gauge2Val}
                   delta={`${Math.max(HOURS_TARGET - parseFloat(totalHoursDecimal), 0).toFixed(1)}h left`}
                   isDown={true}
                   onAction={() => setShowDetailedCharts((v) => !v)}
@@ -1024,7 +1038,7 @@ const Dashboard = () => {
                   label="Weekly Adherence"
                   value={`${gauge3Val}%`}
                   numericValue={gauge3Val}
-                  percentage={gauge3Val > 0 ? gauge3Val : 58}
+                  percentage={gauge3Val}
                   delta={`${weekDelta >= 0 ? '+' : ''}${weekDelta.toFixed(1)}h`}
                   isDown={false}
                   onAction={() => setShowDetailedCharts((v) => !v)}
@@ -1033,7 +1047,6 @@ const Dashboard = () => {
 
               {/* Wide Stepped Demographics / Breakdown Card */}
               <div
-                id="section-demographics"
                 className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex-1 flex flex-col justify-between min-h-[218px]"
               >
                 <div className="flex items-center justify-between gap-3 mb-2">
@@ -1225,7 +1238,7 @@ const Dashboard = () => {
                       );
                     }
 
-                    const worked = day.hours !== '0.00' || day.status === 'Present';
+                    const worked = day.minutes > 0 || day.status === 'Present';
                     const isDayOff = day.status === 'Day Off';
                     const isToday = day.dateKey === realDateKey;
                     const isSelected = selectedDay && selectedDay.dateKey === day.dateKey;
@@ -1267,7 +1280,7 @@ const Dashboard = () => {
                         onClick={() => handleSelectDay(day)}
                         title={`${format(cellDate, 'EEEE d MMMM yyyy')} — ${
                           worked
-                            ? `Logged (${day.hours}h)`
+                            ? `Logged (${formatDuration(day.minutes)} · ${day.hours} hrs)`
                             : isDayOff
                               ? 'Day Off'
                               : missed
@@ -1436,7 +1449,13 @@ const Dashboard = () => {
                           <div className="flex justify-between text-[#6B7280]">
                             <span>Hours</span>
                             <span className="font-mono font-semibold text-[#1A1D21]">
-                              {status === 'Day Off' ? '0.00' : (inTime && outTime ? calculateHoursAndSalary(inTime, outTime).hours : '0.00')}
+                              {(() => {
+                                if (status === 'Day Off' || !inTime || !outTime) return '0h 0m (0.00 hrs)';
+                                const c = calculateHoursAndSalary(inTime, outTime);
+                                return c.valid
+                                  ? `${formatDuration(c.minutes)} (${c.hours} hrs)`
+                                  : 'Out must be after in';
+                              })()}
                             </span>
                           </div>
                           <div className="flex justify-between text-[#6B7280] border-t border-slate-100 pt-2">
@@ -1459,7 +1478,7 @@ const Dashboard = () => {
                             {isSaving ? 'Saving...' : 'Save record'}
                           </button>
 
-                          {(renderedDay.status === 'Present' || renderedDay.hours !== '0.00' || renderedDay.checkIn || renderedDay.checkOut || renderedDay.reason) && (
+                          {(renderedDay.status === 'Present' || renderedDay.minutes > 0 || renderedDay.checkIn || renderedDay.checkOut || renderedDay.reason) && (
                             <button
                               type="button"
                               onClick={handleDelete}

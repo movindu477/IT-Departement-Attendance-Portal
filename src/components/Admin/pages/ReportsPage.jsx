@@ -56,7 +56,7 @@ const ReportsPage = () => {
     <div className="space-y-4">
       <div className="bg-[#F2F4F7] rounded-[20px] px-6 py-4 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight">Workspace Export Reports</h2>
+          <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight">Monthly Export Reports</h2>
           <p className="text-[11.5px] text-slate-500 mt-0.5">Who has exported their own timesheet this month, plus the team-wide Excel export.</p>
         </div>
         <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAuth } from '../../../context/AuthContext';
@@ -8,9 +8,17 @@ import GaugeCard from '../GaugeCard';
 import AttendanceBreakdownCard from '../AttendanceBreakdownCard';
 import StaffTable from '../StaffTable';
 import CalendarWidget from '../CalendarWidget';
+import { daysInMonth, weekdayIndexOf, isWeekendIndex } from '../../../utils/calendarUtils';
+import { recordMinutes } from '../../../utils/hours';
 
 const HOURS_TARGET = 160; // matches the staff dashboard's monthly target
 const EMPTY_STAFF = [];
+const pad = (n) => String(n).padStart(2, '0');
+
+function localTodayKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 const AdminOverviewPage = () => {
   const { user } = useAuth();
@@ -31,9 +39,42 @@ const AdminOverviewPage = () => {
   }, [monthKey]);
 
   const staffCount = totals?.staffCount ?? 0;
-  const attendancePct = staffCount > 0
-    ? Math.min(100, Math.round(((totals?.daysPresent ?? 0) / (staffCount * new Date().getDate())) * 100))
-    : 0;
+
+  // Attendance Stability scoped to the selected month and working days only:
+  // elapsed Mon-Fri days in `monthDate` (all Mon-Fri for past months, up to
+  // today for the live month, 0 for future months) plus any weekend day a
+  // staff member actually worked, matching Dashboard.jsx's formula.
+  const { attendancePct, workedElapsed, workingSlotsElapsed } = useMemo(() => {
+    if (staff.length === 0) {
+      return { attendancePct: 0, workedElapsed: 0, workingSlotsElapsed: 0 };
+    }
+    const today = localTodayKey();
+    const elapsedDates = daysInMonth(monthDate).filter((dk) => dk <= today);
+    const elapsedWeekdays = elapsedDates.filter((dk) => !isWeekendIndex(weekdayIndexOf(dk))).length;
+
+    let worked = 0;
+    let slots = 0;
+
+    for (const member of staff) {
+      let memberWorked = 0;
+      let memberWeekendWorked = 0;
+      for (const r of member.records || []) {
+        if (!r.date || r.date > today) continue;
+        if (r.status === 'Present' && recordMinutes(r) > 0) {
+          memberWorked++;
+          if (isWeekendIndex(weekdayIndexOf(r.date))) {
+            memberWeekendWorked++;
+          }
+        }
+      }
+      worked += memberWorked;
+      slots += elapsedWeekdays + memberWeekendWorked;
+    }
+
+    const pct = slots > 0 ? Math.min(100, Math.round((worked / slots) * 100)) : 0;
+    return { attendancePct: pct, workedElapsed: worked, workingSlotsElapsed: slots };
+  }, [staff, monthDate]);
+
   const hoursPct = staffCount > 0
     ? Math.min(100, Math.round(((totals?.totalHours ?? 0) / (staffCount * HOURS_TARGET)) * 100))
     : 0;
@@ -59,7 +100,7 @@ const AdminOverviewPage = () => {
               label="Attendance Stability"
               value={loading ? 0 : attendancePct}
               tone="blue"
-              delta={`${totals?.daysPresent ?? 0}d`}
+              delta={`${workedElapsed}/${workingSlotsElapsed}d`}
             />
             <GaugeCard
               label="Hours Progress"

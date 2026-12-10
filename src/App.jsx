@@ -12,15 +12,12 @@ import ArchivesPage from './components/Archives/ArchivesPage';
 import AdminLayout from './components/Admin/AdminLayout';
 import AdminOverviewPage from './components/Admin/pages/AdminOverviewPage';
 import PayrollAnalyticsPage from './components/Admin/pages/PayrollAnalyticsPage';
-import AttendanceLogPage from './components/Admin/pages/AttendanceLogPage';
-import PresencePage from './components/Admin/pages/PresencePage';
 import ReportsPage from './components/Admin/pages/ReportsPage';
 import AdminArchivesPage from './components/Admin/pages/AdminArchivesPage';
+import AdminTeamPage from './components/Admin/pages/AdminTeamPage';
 import { configError } from './firebase';
 import SetupGuide from './components/SetupGuide';
 
-// Full-width shell. The old split panel with the background image has been
-// removed — the app now runs edge to edge on the dark canvas.
 function LayoutWrapper() {
   const { loading } = useAuth();
 
@@ -44,8 +41,7 @@ function LayoutWrapper() {
 
 // Admin has no staff dashboard of its own - "/" must never render it for
 // that account, regardless of how the account got there (browser back
-// button, a bookmark, a typed URL). Login.jsx's post-login redirect only
-// covers the sign-in moment; this covers every other path into "/".
+// button, a bookmark, a typed URL).
 function RootRoute() {
   const { isAdmin } = useAuth();
   return isAdmin ? <Navigate to="/admin" replace /> : <Dashboard />;
@@ -75,10 +71,9 @@ function App() {
                 <Route path="/admin" element={<AdminLayout />}>
                   <Route index element={<AdminOverviewPage />} />
                   <Route path="payroll" element={<PayrollAnalyticsPage />} />
-                  <Route path="attendance" element={<AttendanceLogPage />} />
-                  <Route path="presence" element={<PresencePage />} />
                   <Route path="reports" element={<ReportsPage />} />
                   <Route path="archives" element={<AdminArchivesPage />} />
+                  <Route path="team" element={<AdminTeamPage />} />
                 </Route>
               </Route>
 

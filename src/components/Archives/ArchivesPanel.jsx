@@ -11,7 +11,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { db } from '../../firebase';
-import { supabase } from '../../supabase';
+import { requireSupabase } from '../../supabase';
 import { resolveUserPortrait } from '../Layout/AvatarUpload';
 
 const MONTH_NAMES = [
@@ -161,7 +161,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
       const staffName = row.isTeam ? null : (row.displayName || currentUser?.name || 'Staff');
       const fileName = buildDownloadFileName(row, staffName);
 
-      const { data, error: signErr } = await supabase.storage
+      const { data, error: signErr } = await requireSupabase().storage
         .from('archives')
         .createSignedUrl(row.path, 60, { download: fileName });
 

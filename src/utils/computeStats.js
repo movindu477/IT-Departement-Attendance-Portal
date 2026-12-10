@@ -1,4 +1,5 @@
 import { format } from 'date-fns';
+import { recordMinutes } from './hours.js';
 
 // Consecutive working days present, counting backwards from today. Weekends
 // don't break it. Only meaningful for the current month, hence the guard in
@@ -19,8 +20,8 @@ function computeStreak(presentDates) {
   return streak;
 }
 
-// Attendance records in this project store status as 'Present' / 'Day Off' /
-// 'Absent' / 'Weekend', and `hours` as a formatted string ('8.30', '0.00').
+// Attendance records store status as 'Present' / 'Day Off'. Worked time comes
+// from recordMinutes() - never from the legacy `hours` string (see utils/hours.js).
 //
 // currentStreak is null — not 0 — for any month other than the current one,
 // because the streak walks backwards from today and cannot describe a past
@@ -33,7 +34,7 @@ export function computeMonthStats(records, monthKey) {
       typeof r.date === 'string' &&
       r.date.startsWith(monthKey) &&
       r.status === 'Present' &&
-      parseFloat(r.hours) > 0
+      recordMinutes(r) > 0
     )
     .sort((a, b) => a.date.localeCompare(b.date));
 
