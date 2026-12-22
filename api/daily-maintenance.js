@@ -18,13 +18,35 @@
 //       base64 and its metadata to `monthlyArchives/{id}` under the same id,
 //       so listing archives never reads file bytes.
 //
+//  On the last day of the month and on the 3rd (Colombo time):
+//    5. Sends the month-end reminder emails - see api/_lib/reminders.js.
+//       A failed send is logged in the response and never stops the run.
+//
+//  `?testEmail=<address>` does none of the above: it sends a single reminder
+//  to that address and returns. Optional: `testType=month-closing|sheet-ready`
+//  (default sheet-ready), `testUser=<uid>` (that person's name and own sheet),
+//  `testMonth=YYYY-MM` (default: last month for sheet-ready, this month for
+//  month-closing).
+//
 //  Server-only secrets: CRON_SECRET, FIREBASE_PROJECT_ID,
-//  FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY.
+//  FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, GMAIL_USER,
+//  GMAIL_APP_PASSWORD. PORTAL_URL (optional) overrides the production URL
+//  Vercel provides for the email buttons.
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
+import { sendEmail as gmailSendEmail } from './_lib/sendEmail.js';
+import {
+  reminderDue,
+  runMonthReminders,
+  sendTestReminder,
+  REMINDER_KINDS,
+  SHEET_READY,
+  MONTH_CLOSING,
+} from './_lib/reminders.js';
 import { buildTimesheetWorkbook, timesheetFileName } from '../src/utils/generateTimesheet.js';
 import { buildTeamWorkbook, teamTimesheetFileName } from '../src/utils/generateTeamTimesheet.js';
 import { parsePayrollRates, hourlyRateOf, isWorkedRecord } from '../src/utils/payroll.js';
@@ -87,6 +109,13 @@ export function serialiseValue(value) {
     return out;
   }
   return value;
+}
+
+/** Base URL for the email buttons. */
+function portalUrlFromEnv() {
+  if (process.env.PORTAL_URL) return process.env.PORTAL_URL;
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return host ? `https://${host}` : null;
 }
 
 function getAdminFirestore() {
@@ -282,8 +311,12 @@ export async function runDailyMaintenance({
   now = new Date(),
   forceArchiveMonth = null,
   serverTimestamp = () => FieldValue.serverTimestamp(),
+  auth = null,
+  sendEmail = gmailSendEmail,
+  portalUrl = portalUrlFromEnv(),
 }) {
-  const { day, dateKey, currentMonth, prevMonth, cutoffDateKey } = colomboParts(now);
+  const parts = colomboParts(now);
+  const { day, dateKey, currentMonth, prevMonth, cutoffDateKey } = parts;
   const months = [prevMonth, currentMonth];
 
   const [usersSnap, statsSnap, attSnap] = await Promise.all([
@@ -387,6 +420,26 @@ export async function runDailyMaintenance({
     });
   }
 
+  // Reminder emails. Any error here is reported, not thrown: the snapshot
+  // and archive above are already saved.
+  const due = reminderDue(parts);
+  let emails = null;
+  if (due) {
+    try {
+      emails = await runMonthReminders({
+        db,
+        auth: auth ?? getAuth(),
+        ...due,
+        portalUrl,
+        sendEmail,
+        workedDays: (uid) => workedByUidAndMonth[`${uid}__${due.month}`] || 0,
+        serverTimestamp,
+      });
+    } catch (err) {
+      emails = { ...due, error: err.message || String(err) };
+    }
+  }
+
   return {
     ok: true,
     dateKey,
@@ -400,6 +453,7 @@ export async function runDailyMaintenance({
       mismatches: statsCheck.filter((s) => s.mismatch),
     },
     archive: archiveResult,
+    emails,
   };
 }
 
@@ -417,6 +471,42 @@ export default async function handler(req, res) {
   const rawMonth = req.query?.archiveMonth;
   if (rawMonth !== undefined && !/^\d{4}-\d{2}$/.test(String(rawMonth))) {
     return res.status(400).json({ error: 'Invalid archiveMonth; expected YYYY-MM' });
+  }
+
+  // One test email and nothing else - no snapshot, archive or team sends
+  if (req.query?.testEmail !== undefined) {
+    const q = req.query;
+    const to = String(q.testEmail);
+    const kind = q.testType === undefined ? SHEET_READY : String(q.testType);
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)) {
+      return res.status(400).json({ error: 'testEmail must be a single email address' });
+    }
+    if (!REMINDER_KINDS.includes(kind)) {
+      return res.status(400).json({ error: `testType must be one of ${REMINDER_KINDS.join(', ')}` });
+    }
+    if (q.testMonth !== undefined && !/^\d{4}-\d{2}$/.test(String(q.testMonth))) {
+      return res.status(400).json({ error: 'Invalid testMonth; expected YYYY-MM' });
+    }
+    if (rawMonth !== undefined) {
+      return res.status(400).json({ error: 'testEmail cannot be combined with archiveMonth' });
+    }
+    const { currentMonth, prevMonth } = colomboParts(new Date());
+    const month = q.testMonth ? String(q.testMonth) : (kind === MONTH_CLOSING ? currentMonth : prevMonth);
+    try {
+      const result = await sendTestReminder({
+        db: getAdminFirestore(),
+        to,
+        kind,
+        month,
+        uid: q.testUser ? String(q.testUser) : null,
+        portalUrl: portalUrlFromEnv(),
+        sendEmail: gmailSendEmail,
+      });
+      return res.status(200).json({ ok: true, ...result });
+    } catch (err) {
+      console.error('test email failed:', err);
+      return res.status(500).json({ ok: false, test: true, to, kind, month, error: err.message || String(err) });
+    }
   }
 
   try {

@@ -14,6 +14,8 @@ import { useTeam } from '../../hooks/useTeam';
 import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
 import { computeMonthStats } from '../../utils/computeStats';
+import { monthEndBanner } from '../../utils/monthEndReminder';
+import MonthEndBanner from './MonthEndBanner';
 import {
   diffMinutes,
   recordMinutes,
@@ -95,12 +97,10 @@ const Dashboard = () => {
 
   // Real-world current date key (YYYY-MM-DD)
   const [realDateKey, setRealDateKey] = useState('');
-  // Check if today is the last day of the current month
-  const [isLastDayOfMonth, setIsLastDayOfMonth] = useState(false);
-  // Dismiss banner state (persisted per-session)
-  const [isBannerDismissed, setIsBannerDismissed] = useState(() => {
-    return sessionStorage.getItem('attendance_cleanup_banner_dismissed') === 'true';
-  });
+  // Months this person has a monthlyReports document for (month-end banner)
+  const [exportedMonths, setExportedMonths] = useState(() => new Set());
+  // Month-end banner dismissed in this page view (also saved to localStorage)
+  const [bannerDismissedKey, setBannerDismissedKey] = useState(null);
 
   // Firestore data state
   const [firestoreLogs, setFirestoreLogs] = useState([]);
@@ -335,14 +335,18 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // Check if today is the last day of the current month OR the 1st day of the next month (+24h extended download period)
+  // Which months already have a downloaded sheet - live, so the banner goes
+  // away as soon as the person downloads. The query is limited to their own
+  // userId, as the rules require.
   useEffect(() => {
-    if (!realDateKey) return;
-    const now = new Date();
-    const day = now.getDate();
-    const lastDayOfThisMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    setIsLastDayOfMonth(day === lastDayOfThisMonth || day === 1);
-  }, [realDateKey]);
+    if (!user?.uid) return;
+    const q = query(collection(db, 'monthlyReports'), where('userId', '==', user.uid));
+    return onSnapshot(
+      q,
+      (snap) => setExportedMonths(new Set(snap.docs.map((d) => d.data().month))),
+      (error) => console.error('Error listening to monthly reports:', error)
+    );
+  }, [user?.uid]);
 
   // Listen to attendance logs in real-time from Firestore for the logged-in user
   useEffect(() => {
@@ -641,17 +645,19 @@ const Dashboard = () => {
   const viewMonthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
   const currentStreak = computeMonthStats(firestoreLogs, viewMonthKey).currentStreak ?? 0;
 
-  // Handle downloading sheet and recording export to monthlyReports collection
-  const handleExportExcel = async () => {
-    // Only the displayed month's records; the generator lays them out by week.
+  // Builds a month's timesheet in the browser and records the download in
+  // monthlyReports, which also ends that month's banner and reminder emails.
+  const exportMonth = async (monthKey) => {
+    const [y, m] = monthKey.split('-').map(Number);
+    // Only that month's records; the generator lays them out by week.
     const monthRecords = firestoreLogs.filter(
-      l => typeof l.date === 'string' && l.date.startsWith(viewMonthKey)
+      l => typeof l.date === 'string' && l.date.startsWith(`${monthKey}-`)
     );
 
     try {
       // ExcelJS is ~900 kB; importing it on click keeps it out of first paint.
       const { generateTimesheet } = await import('../../utils/generateTimesheet');
-      await generateTimesheet(new Date(currentYear, currentMonth, 1), monthRecords, user);
+      await generateTimesheet(new Date(y, m - 1, 1), monthRecords, user);
     } catch (err) {
       console.error('Timesheet export failed:', err);
       setAlert({ type: 'error', message: 'Could not build the timesheet. Please try again.' });
@@ -660,7 +666,6 @@ const Dashboard = () => {
 
     if (user?.uid) {
       try {
-        const monthKey = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
         await setDoc(doc(db, 'monthlyReports', `${user.uid}_${monthKey}`), {
           userId: user.uid,
           month: monthKey,
@@ -671,6 +676,24 @@ const Dashboard = () => {
         console.error("Failed to track monthly report export:", err);
       }
     }
+  };
+
+  // The month on screen
+  const handleExportExcel = () => exportMonth(viewMonthKey);
+
+  // Month-end reminder (last 3 days / first 7 days). Dismissal is remembered
+  // per month and phase in localStorage, which may be unavailable.
+  const banner = monthEndBanner({ today: new Date(), records: firestoreLogs, exportedMonths });
+  const bannerDismissed = !!banner && (bannerDismissedKey === banner.dismissKey || (() => {
+    try {
+      return localStorage.getItem(banner.dismissKey) === '1';
+    } catch {
+      return false;
+    }
+  })());
+  const dismissBanner = () => {
+    try { localStorage.setItem(banner.dismissKey, '1'); } catch { /* not saved; hidden for this page view */ }
+    setBannerDismissedKey(banner.dismissKey);
   };
 
   // Month navigation
@@ -882,39 +905,14 @@ const Dashboard = () => {
         {/* ---------------------------- SCROLL AREA ---------------------------- */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 space-y-4">
 
-          {/* Month-end convenience download card (sheets are archived automatically) */}
-          {isLastDayOfMonth && !isBannerDismissed && (
-            <div className="bg-[#F2F4F7] border border-white/80 rounded-[20px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-              <div className="flex items-start gap-3">
-                <FileText className="w-5 h-5 text-[#4A90E2] shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="text-sm font-semibold text-[#1A1D21]">Monthly timesheet</h4>
-                  <p className="text-[11px] text-[#6B7280] mt-0.5">
-                    Your sheet is archived automatically on the 2nd — grab an instant copy here if you want one now, or access past months anytime in Archives.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={handleExportExcel}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#4A90E2] text-white text-[11px] font-semibold
-                             hover:bg-[#3A7FD5] transition-colors cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Download sheet
-                </button>
-                <button
-                  onClick={() => {
-                    sessionStorage.setItem('attendance_cleanup_banner_dismissed', 'true');
-                    setIsBannerDismissed(true);
-                  }}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-white transition-colors cursor-pointer"
-                  title="Dismiss"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+          {/* Month-end reminder - see utils/monthEndReminder.js */}
+          {banner && !bannerDismissed && (
+            <MonthEndBanner
+              banner={banner}
+              onDownload={() => exportMonth(banner.month)}
+              onOpenArchives={() => navigate('/archives')}
+              onDismiss={dismissBanner}
+            />
           )}
 
           {/* ============================ TOP ROW ============================ */}

@@ -107,6 +107,20 @@ await check("DENY  create monthlyReports with someone else's userId",
   assertFails(setDoc(doc(me, 'monthlyReports', 'r_other'), { userId: OTHER, month: '2026-09' })));
 await check('ALLOW create own monthlyReports',
   assertSucceeds(setDoc(doc(me, 'monthlyReports', 'r_me'), { userId: ME, month: '2026-09' })));
+await check('ALLOW own monthlyReports query (as the month-end banner issues it)',
+  assertSucceeds(getDocs(query(collection(me, 'monthlyReports'), where('userId', '==', ME)))));
+await check("DENY  monthlyReports query not limited to own userId",
+  assertFails(getDocs(query(collection(me, 'monthlyReports'), where('month', '==', '2026-09')))));
+
+// --- reminderLog: server-only -------------------------------------------------
+await check('DENY  staff reads reminderLog',
+  assertFails(getDoc(doc(me, 'reminderLog', `sheet-ready_2026-09_${ME}`))));
+await check('DENY  staff writes reminderLog',
+  assertFails(setDoc(doc(me, 'reminderLog', `sheet-ready_2026-09_${ME}`), { uid: ME })));
+await check('DENY  admin client reads reminderLog',
+  assertFails(getDoc(doc(admin, 'reminderLog', `sheet-ready_2026-09_${ME}`))));
+await check('DENY  admin client writes reminderLog',
+  assertFails(setDoc(doc(admin, 'reminderLog', `sheet-ready_2026-09_${ME}`), { uid: ME })));
 
 // --- what must still work --------------------------------------------------
 await check('ALLOW read own pay data',

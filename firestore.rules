@@ -88,6 +88,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Which month-end reminder emails were sent to whom, so a second cron run
+    // never emails anyone twice. Server-only.
+    match /reminderLog/{entryId} {
+      allow read, write: if false;
+    }
+
     // Nightly raw attendance snapshots. Server-only in both directions -
     // they hold everyone's times and pay, and no page ever needs them.
     match /snapshots/{dateKey} {
