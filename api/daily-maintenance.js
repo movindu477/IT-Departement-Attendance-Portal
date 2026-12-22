@@ -37,7 +37,6 @@
 import ExcelJS from 'exceljs';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { getAuth } from 'firebase-admin/auth';
 import { sendEmail as gmailSendEmail } from './_lib/sendEmail.js';
 import {
   reminderDue,
@@ -428,7 +427,11 @@ export async function runDailyMaintenance({
     try {
       emails = await runMonthReminders({
         db,
-        auth: auth ?? getAuth(),
+        // Loaded only when an email is due, and inside this try: if
+        // firebase-admin/auth cannot load (its jwks-rsa dependency require()s
+        // the ESM-only jose, which needs Node 20.19+/22.12+), only the
+        // emails fail - the snapshot and archive above are already saved.
+        auth: auth ?? (await import('firebase-admin/auth')).getAuth(),
         ...due,
         portalUrl,
         sendEmail,
