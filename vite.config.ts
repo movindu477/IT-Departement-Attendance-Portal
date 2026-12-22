@@ -22,8 +22,8 @@ export default defineConfig({
       'firebase/auth',
       'firebase/firestore',
       'firebase/database',
-      '@supabase/supabase-js',
       'three',
+      '@react-three/fiber',
     ],
   },
 })

@@ -7,7 +7,7 @@ import {
   ChevronRight,
   FileText,
 } from 'lucide-react';
-import { resolveUserPortrait } from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 
 const PER_PAGE = 4;
 
@@ -175,13 +175,7 @@ const TopAttendance = ({
                       </td>
                       <td className="py-3 px-2">
                         <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-[10px] overflow-hidden bg-[#DCE8F8] shrink-0 border border-white">
-                            <img
-                              src={resolveUserPortrait(m.avatar)}
-                              alt={m.name || 'Member'}
-                              className="w-full h-full rounded-[10px] object-cover object-top"
-                            />
-                          </div>
+                          <Avatar user={m} size={36} />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <p className="font-medium text-[#1A1D21] text-[13px] truncate">

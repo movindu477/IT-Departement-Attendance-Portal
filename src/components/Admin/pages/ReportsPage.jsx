@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../../../firebase';
 import { useAdminShell } from '../AdminLayout';
-import { resolveUserPortrait } from '../../Layout/AvatarUpload';
+import Avatar from '../../Layout/Avatar';
 import { FileSpreadsheet, CheckCircle2, Circle } from 'lucide-react';
 
 /**
@@ -87,11 +87,7 @@ const ReportsPage = () => {
                   <span className="text-[12px] text-slate-500 font-medium tabular-nums w-6">
                     {String(idx + 1).padStart(2, '0')}
                   </span>
-                  <img
-                    src={resolveUserPortrait(s)}
-                    alt={s.name}
-                    className="w-10 h-10 rounded-[10px] object-cover object-top bg-slate-200 border border-white shadow-sm shrink-0"
-                  />
+                  <Avatar user={s} size={40} />
                   <div className="min-w-0 flex-1">
                     <p className="text-[13px] font-semibold text-slate-900 truncate">{s.name}</p>
                     <p className="text-[11px] text-slate-400 truncate">{s.jobTitle || 'Staff'}</p>

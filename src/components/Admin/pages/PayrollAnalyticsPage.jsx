@@ -3,7 +3,7 @@ import { Search } from 'lucide-react';
 import { useAdminShell } from '../AdminLayout';
 import ReportAnalyticsCard from '../ReportAnalyticsCard';
 import AttendanceBreakdownCard from '../AttendanceBreakdownCard';
-import { resolveUserPortrait } from '../../Layout/AvatarUpload';
+import Avatar from '../../Layout/Avatar';
 import { useSmoothNumber } from '../../../hooks/useSmoothNumber';
 
 function AnimatedPay({ value }) {
@@ -84,11 +84,7 @@ const PayrollAnalyticsPage = () => {
                 <tr key={s.uid} className="text-[12.5px] hover:bg-white/50 transition-colors">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <img
-                        src={resolveUserPortrait(s)}
-                        alt={s.name}
-                        className="w-8 h-8 rounded-[9px] object-cover object-top bg-slate-200 border border-white shadow-sm shrink-0"
-                      />
+                      <Avatar user={s} size={32} />
                       <div className="min-w-0">
                         <p className="text-slate-900 font-semibold truncate">{s.name}</p>
                         <p className="text-[10.5px] text-slate-400 truncate">{s.jobTitle || 'Staff'}</p>

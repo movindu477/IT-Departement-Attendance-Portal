@@ -14,7 +14,8 @@
     "test:rules": "npx --yes firebase-tools@13 emulators:exec --only firestore --project attendance-portal-it \"node scripts/testRules.mjs\""
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.115.0",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "@tailwindcss/vite": "^4.3.0",
     "date-fns": "^4.4.0",
     "exceljs": "^4.4.0",
@@ -26,7 +27,8 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.15.1",
-    "tailwindcss": "^4.3.0"
+    "tailwindcss": "^4.3.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { db } from '../../firebase';
 import { base64ToBlob } from '../../utils/base64ToBlob';
-import { resolveUserPortrait } from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -368,13 +368,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                           {isAdmin && (
                             <td className="py-3 px-2">
                               <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-[9px] overflow-hidden bg-[#DCE8F8] shrink-0 border border-white">
-                                  <img
-                                    src={resolveUserPortrait(row.avatar)}
-                                    alt={row.displayName}
-                                    className="w-full h-full object-cover object-top"
-                                  />
-                                </div>
+                                <Avatar user={{ name: row.displayName, avatar: row.avatar }} size={32} />
                                 <div className="min-w-0">
                                   <p className="font-medium text-[#1A1D21] text-[12.5px] truncate">
                                     {row.displayName}

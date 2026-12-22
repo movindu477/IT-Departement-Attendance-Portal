@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronRight, Download, AlertCircle, Search } from 'lucide-react';
-import { resolveUserPortrait } from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 import { daysInMonth, weekdayIndexOf, weekdayLabelOf, isWeekendIndex } from '../../utils/calendarUtils';
 import { recordMinutes, minutesToHours, formatDuration } from '../../utils/hours';
 
@@ -156,13 +156,7 @@ const StaffRow = ({ staff, index, monthDate, onExport }) => {
         <td className="py-3 px-2 text-[#374151] tabular-nums">{String(index + 1).padStart(2, '0')}</td>
         <td className="py-3 px-2">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-[10px] overflow-hidden bg-[#DCE8F8] shrink-0 border border-white">
-              <img
-                src={resolveUserPortrait(staff.avatar)}
-                alt={staff.name || 'Staff'}
-                className="w-full h-full object-cover object-top"
-              />
-            </div>
+            <Avatar user={staff} size={36} />
             <div className="min-w-0">
               <p className="text-[#1A1D21] font-medium text-[13px] truncate">{staff.name || '—'}</p>
               <p className="text-[10.5px] text-[#6B7280] truncate">

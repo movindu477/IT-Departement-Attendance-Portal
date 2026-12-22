@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ArrowLeft, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import ThemeToggle from '../Layout/ThemeToggle';
-import AvatarUpload from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 import ArchivesPanel from './ArchivesPanel';
 import logo2 from '../../assets/images/logo2.png';
 
@@ -59,7 +59,7 @@ const ArchivesPage = () => {
 
         <div className="flex items-center gap-2 shrink-0 justify-end">
           <ThemeToggle />
-          <AvatarUpload size={40} />
+          <Avatar user={user} size={40} />
           <button
             type="button"
             onClick={logout}

@@ -5,7 +5,7 @@ import { ArrowLeft, Flame, CalendarCheck, AlertCircle, LogOut } from 'lucide-rea
 import { useTeam } from '../../hooks/useTeam';
 import { useAuth } from '../../context/AuthContext';
 import ThemeToggle from '../Layout/ThemeToggle';
-import AvatarUpload, { resolveUserPortrait } from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 import logo2 from '../../assets/images/logo2.png';
 
 const TeamMemberCard = ({ member, isSelf }) => {
@@ -20,12 +20,8 @@ const TeamMemberCard = ({ member, isSelf }) => {
       }`}
     >
       <div className="flex items-start gap-4">
-        <div className="relative w-12 h-12 rounded-[10px] overflow-hidden bg-[#DCE8F8] border border-white shrink-0">
-          <img
-            src={resolveUserPortrait(member.avatar)}
-            alt={member.name || 'Team member'}
-            className="w-full h-full rounded-[10px] object-cover object-top"
-          />
+        <div className="relative w-12 h-12 shrink-0">
+          <Avatar user={member} size={48} />
           <span
             className={`absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
               member.isOnline ? 'bg-[#84CC16]' : 'bg-slate-400'
@@ -182,7 +178,7 @@ const TeamPage = () => {
             {online.length} online
           </span>
           <ThemeToggle />
-          <AvatarUpload size={40} />
+          <Avatar user={user} size={40} />
           <button
             type="button"
             onClick={logout}

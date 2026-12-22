@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import AvatarUpload from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
+import ProfileCrystal from '../Profile/ProfileCrystal';
 import ThemeToggle from '../Layout/ThemeToggle';
 import logo2 from '../../assets/images/logo2.png';
 import StatCard from './StatCard';
@@ -889,7 +890,7 @@ const Dashboard = () => {
           {/* Right theme toggle + user avatar + sign out */}
           <div className="flex items-center gap-2 shrink-0 justify-end">
             <ThemeToggle />
-            <AvatarUpload size={40} />
+            <Avatar user={user} size={40} />
             <button
               type="button"
               onClick={logout}
@@ -958,7 +959,10 @@ const Dashboard = () => {
               {/* Middle Split: Large User Portrait on Left + User Details on Right */}
               <div className="relative z-10 flex items-center gap-3.5 sm:gap-4 my-1.5">
                 <div className="shrink-0">
-                  <AvatarUpload variant="hero" />
+                  <ProfileCrystal
+                    user={user}
+                    className="w-[150px] sm:w-[168px] h-[188px] sm:h-[202px] rounded-[10px] overflow-hidden"
+                  />
                 </div>
 
                 <div className="min-w-0 flex-1 py-2">

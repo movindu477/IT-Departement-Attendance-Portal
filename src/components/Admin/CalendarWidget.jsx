@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, CalendarCheck2 } from 'lucide-react';
 import { daysInMonth, weekdayIndexOf, weekdayLabelOf } from '../../utils/calendarUtils';
-import { resolveUserPortrait } from '../Layout/AvatarUpload';
+import Avatar from '../Layout/Avatar';
 import { recordMinutes, minutesToHours } from '../../utils/hours';
 
 const MONTHS = [
@@ -302,11 +302,7 @@ const CalendarWidget = ({ monthDate, shiftMonth, staff }) => {
                 className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-[12px] bg-white/75 border border-white/90 shadow-[0_1px_4px_rgba(15,23,42,0.02)]"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={resolveUserPortrait(item.staff)}
-                    alt={item.staff.name}
-                    className="w-8 h-8 rounded-[8px] object-cover object-top bg-slate-200 border border-white shrink-0"
-                  />
+                  <Avatar user={item.staff} size={32} />
                   <div className="min-w-0">
                     <p className="text-[12px] font-semibold text-[#1A1D21] truncate leading-tight">
                       {item.staff.name}

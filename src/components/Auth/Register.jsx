@@ -262,32 +262,9 @@ const Register = () => {
                 Log your daily hours and export sheets easily
               </h3>
 
-              <div className="flex items-end justify-between gap-3">
-                <p className="text-[10.5px] text-white/70 leading-relaxed max-w-[205px]">
-                  Record daily check-ins, monitor your monthly target pace, and stay connected with your team.
-                </p>
-
-                <div className="flex items-center -space-x-2 shrink-0">
-                  <img
-                    src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
-                    alt=""
-                    className="w-7 h-7 rounded-full object-cover border-2 border-[#2C2D30]"
-                  />
-                  <img
-                    src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80"
-                    alt=""
-                    className="w-7 h-7 rounded-full object-cover border-2 border-[#2C2D30]"
-                  />
-                  <img
-                    src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=120&q=80"
-                    alt=""
-                    className="w-7 h-7 rounded-full object-cover border-2 border-[#2C2D30]"
-                  />
-                  <span className="w-7 h-7 rounded-full bg-[#141518] border-2 border-white/80 text-white text-[9px] font-semibold flex items-center justify-center">
-                    +2
-                  </span>
-                </div>
-              </div>
+              <p className="text-[10.5px] text-white/70 leading-relaxed max-w-[260px]">
+                Record daily check-ins, monitor your monthly target pace, and stay connected with your team.
+              </p>
             </div>
           </div>
         </div>

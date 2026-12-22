@@ -3,6 +3,7 @@ import { Mail, Undo2, Redo2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
+import ProfileCrystal from '../Profile/ProfileCrystal';
 
 const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shiftMonth }) => {
   const { user } = useAuth();
@@ -17,7 +18,7 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
   const animBarFill = useSmoothNumber(100, 2200);
 
   return (
-    <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col justify-between h-full">
+    <div className="@container bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col justify-between h-full">
       <div
         className="pointer-events-none absolute -top-6 -left-6 w-[78%] h-[74%]"
         style={{
@@ -52,14 +53,26 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
         </div>
       </div>
 
-      {/* Middle Team/Admin Details */}
-      <div className="relative z-10 my-3 py-2 px-1">
+      {/* Middle: crystal on the left, team/admin details on the right - same
+          layout as the staff details card. This card sits in a narrow column
+          (about 320-450px), so the crystal is sized from the card's own width
+          (container queries) to leave the name room. */}
+      <div className="relative z-10 my-1.5 flex items-center gap-3 @md:gap-4">
+        <ProfileCrystal
+          user={user}
+          fallbackSize={88}
+          className="shrink-0 w-[100px] h-[124px] @sm:w-[116px] @sm:h-[144px] @lg:w-[150px] @lg:h-[184px] @xl:w-[168px] @xl:h-[202px] rounded-[10px] overflow-hidden"
+        />
+      <div className="min-w-0 flex-1 py-2">
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 border border-white text-[#2A6CB8] text-[11px] font-medium mb-2.5 shadow-2xs">
           <ShieldCheck className="w-3.5 h-3.5 text-[#4A90E2]" />
           <span>Admin Control Panel</span>
         </div>
 
-        <h4 className="text-[19px] font-semibold text-[#1A1D21] tracking-tight truncate mb-3">
+        <h4
+          className="text-[18px] @md:text-[19px] font-semibold text-[#1A1D21] tracking-tight leading-snug line-clamp-2 break-words mb-3"
+          title={user?.name || undefined}
+        >
           {user?.name || '—'}
         </h4>
 
@@ -78,6 +91,7 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* Bottom 3 Summary Columns with Blue, Orange, and Lime-Green Bars */}
