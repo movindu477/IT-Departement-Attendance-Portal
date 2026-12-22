@@ -40,6 +40,10 @@ await testEnv.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, 'monthlyArchives', '_team_2026-09'), {
     month: '2026-09', path: '_team/2026-09.xlsx', bytes: 16384, staffCount: 5,
   });
+  await setDoc(doc(db, 'archiveFiles', `${ME}_2026-09`), { userId: ME, month: '2026-09', base64: 'UEsDBA==' });
+  await setDoc(doc(db, 'archiveFiles', `${OTHER}_2026-09`), { userId: OTHER, month: '2026-09', base64: 'UEsDBA==' });
+  await setDoc(doc(db, 'archiveFiles', '_team_2026-09'), { month: '2026-09', base64: 'UEsDBA==' });
+  await setDoc(doc(db, 'snapshots', '2026-09-30'), { months: ['2026-08', '2026-09'], attendance: {} });
 });
 
 const me = testEnv.authenticatedContext(ME).firestore();
@@ -147,15 +151,21 @@ await check("DENY  a user who sets role:'admin' in their own users doc gains any
     return getDoc(doc(me, 'attendance', `${OTHER}_2026-09-01`));
   })()));
 
-// --- settings/payroll: admin-only config, not attendance data -------------
-await check('DENY  non-admin reads settings/payroll',
-  assertFails(getDoc(doc(me, 'settings', 'payroll'))));
-await check('DENY  non-admin writes settings/payroll',
-  assertFails(setDoc(doc(me, 'settings', 'payroll'), { weekdayRate: 1, weekendRate: 1 })));
+// --- settings: payroll readable by staff (flat weekend rates), else admin --
+await check('ALLOW staff reads settings/payroll',
+  assertSucceeds(getDoc(doc(me, 'settings', 'payroll'))));
+await check('DENY  signed-out reads settings/payroll',
+  assertFails(getDoc(doc(anon, 'settings', 'payroll'))));
+await check('DENY  staff writes settings/payroll',
+  assertFails(setDoc(doc(me, 'settings', 'payroll'), { saturdayRate: 1, sundayRate: 1 })));
+await check('DENY  staff updates settings/payroll',
+  assertFails(setDoc(doc(me, 'settings', 'payroll'), { saturdayRate: 1 }, { merge: true })));
+await check('DENY  staff reads any other settings document',
+  assertFails(getDoc(doc(me, 'settings', 'other'))));
 await check('ALLOW admin reads settings/payroll',
   assertSucceeds(getDoc(doc(admin, 'settings', 'payroll'))));
 await check('ALLOW admin writes settings/payroll',
-  assertSucceeds(setDoc(doc(admin, 'settings', 'payroll'), { weekdayRate: 240, weekendRate: 300 })));
+  assertSucceeds(setDoc(doc(admin, 'settings', 'payroll'), { saturdayRate: 360, sundayRate: 480 })));
 
 // --- monthlyArchives: server-write only; owner reads own, admin reads all -
 await check('DENY  owner writes monthlyArchives',
@@ -178,6 +188,44 @@ await check('ALLOW admin reads team monthlyArchives',
   assertSucceeds(getDoc(doc(admin, 'monthlyArchives', '_team_2026-09'))));
 await check('ALLOW admin queries all monthlyArchives',
   assertSucceeds(getDocs(collection(admin, 'monthlyArchives'))));
+
+// --- archiveFiles: the sheets themselves, same access as monthlyArchives ---
+await check('ALLOW owner reads own archiveFiles',
+  assertSucceeds(getDoc(doc(me, 'archiveFiles', `${ME}_2026-09`))));
+await check("DENY  non-admin reads another user's archiveFiles",
+  assertFails(getDoc(doc(me, 'archiveFiles', `${OTHER}_2026-09`))));
+await check('DENY  non-admin reads team archiveFiles',
+  assertFails(getDoc(doc(me, 'archiveFiles', '_team_2026-09'))));
+await check('DENY  non-admin unfiltered archiveFiles query',
+  assertFails(getDocs(collection(me, 'archiveFiles'))));
+await check('DENY  signed-out read of archiveFiles',
+  assertFails(getDoc(doc(anon, 'archiveFiles', `${ME}_2026-09`))));
+await check("ALLOW admin reads another user's archiveFiles",
+  assertSucceeds(getDoc(doc(admin, 'archiveFiles', `${OTHER}_2026-09`))));
+await check('ALLOW admin reads team archiveFiles',
+  assertSucceeds(getDoc(doc(admin, 'archiveFiles', '_team_2026-09'))));
+await check('DENY  owner creates archiveFiles',
+  assertFails(setDoc(doc(me, 'archiveFiles', `${ME}_2026-10`), { userId: ME, month: '2026-10' })));
+await check('DENY  owner overwrites own archiveFiles',
+  assertFails(setDoc(doc(me, 'archiveFiles', `${ME}_2026-09`), { userId: ME, base64: 'x' })));
+await check('DENY  owner deletes own archiveFiles',
+  assertFails(deleteDoc(doc(me, 'archiveFiles', `${ME}_2026-09`))));
+await check('DENY  admin client writes archiveFiles (server-only)',
+  assertFails(setDoc(doc(admin, 'archiveFiles', '_team_2026-10'), { month: '2026-10' })));
+await check('DENY  admin client deletes archiveFiles',
+  assertFails(deleteDoc(doc(admin, 'archiveFiles', '_team_2026-09'))));
+
+// --- snapshots: no client access at all, not even admin --------------------
+await check('DENY  staff reads snapshots',
+  assertFails(getDoc(doc(me, 'snapshots', '2026-09-30'))));
+await check('DENY  admin reads snapshots (server-only)',
+  assertFails(getDoc(doc(admin, 'snapshots', '2026-09-30'))));
+await check('DENY  staff writes snapshots',
+  assertFails(setDoc(doc(me, 'snapshots', '2026-10-01'), { attendance: {} })));
+await check('DENY  admin writes snapshots (server-only)',
+  assertFails(setDoc(doc(admin, 'snapshots', '2026-10-01'), { attendance: {} })));
+await check('DENY  admin deletes snapshots (server-only)',
+  assertFails(deleteDoc(doc(admin, 'snapshots', '2026-09-30'))));
 
 await testEnv.cleanup();
 

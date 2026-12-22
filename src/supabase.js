@@ -1,11 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 import { auth } from './firebase';
 
-// Supabase backs only archive downloads and avatar uploads. createClient()
+// Supabase backs only avatar uploads now. createClient()
 // throws synchronously when the URL is missing, and because this module is
 // imported at app start, that used to blank the whole site whenever the
 // VITE_SUPABASE_* variables were absent. Without them the client is null and
-// the two features report it via requireSupabase(); attendance keeps working.
+// uploads report it via requireSupabase(); everything else keeps working.
 const url = import.meta.env.VITE_SUPABASE_URL;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 

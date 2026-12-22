@@ -14,7 +14,7 @@ const AdminArchivesPage = () => {
           Monthly Timesheet Archives
         </h2>
         <p className="text-[11.5px] text-[#6B7280] mt-0.5">
-          Frozen team and individual Excel sheets stored permanently in Supabase Storage on the 2nd of each month.
+          Frozen team and individual Excel sheets stored permanently on the 2nd of each month.
         </p>
       </div>
 

@@ -1,12 +1,15 @@
 // scripts/restoreFromSnapshot.cjs
 //
-// Restores attendance documents from a nightly snapshot JSON (Part C) or a
-// full backupFirestore.cjs dump.
+// Restores attendance documents from a nightly snapshot - in Firestore
+// (snapshots/{YYYY-MM-DD}) or as a JSON file - or a full backupFirestore.cjs
+// dump.
 //
 // Usage:
+//   node scripts/restoreFromSnapshot.cjs --snapshot <YYYY-MM-DD> [options]
 //   node scripts/restoreFromSnapshot.cjs <snapshot.json> [options]
 //
 // Options:
+//   --snapshot <YYYY-MM-DD> Read the snapshot for that date from Firestore
 //   --user <uid|name>       Filter by userId (or case-insensitive staff name in statsCheck)
 //   --month <YYYY-MM>       Filter by month prefix on `date`
 //   --collection <name>     Target Firestore collection (default: "attendance";
@@ -23,10 +26,12 @@ const fs = require('fs');
 const path = require('path');
 const { initializeApp, cert, getApps } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { serialiseValue } = require('../api/daily-maintenance.js');
 
 function parseArgs(argv) {
   const args = {
     file: null,
+    snapshot: null,
     user: null,
     month: null,
     collection: 'attendance',
@@ -49,6 +54,8 @@ function parseArgs(argv) {
       args.month = argv[++i];
     } else if (a === '--collection' && argv[i + 1]) {
       args.collection = argv[++i];
+    } else if (a === '--snapshot' && argv[i + 1]) {
+      args.snapshot = argv[++i];
     } else if (a === '--file' && argv[i + 1]) {
       args.file = argv[++i];
     } else if (!a.startsWith('-') && !args.file) {
@@ -64,7 +71,7 @@ function parseArgs(argv) {
 function printUsage() {
   console.log(
     'Usage:\n' +
-    '  node scripts/restoreFromSnapshot.cjs <snapshot.json> [--user <uid|name>] [--month <YYYY-MM>] [--collection <name>] [--overwrite] [--confirm]'
+    '  node scripts/restoreFromSnapshot.cjs (--snapshot <YYYY-MM-DD> | <snapshot.json>) [--user <uid|name>] [--month <YYYY-MM>] [--collection <name>] [--overwrite] [--confirm]'
   );
 }
 
@@ -139,6 +146,27 @@ function initFirestore() {
   return getFirestore();
 }
 
+/** Loads a snapshot in its JSON form, whichever place it came from. */
+async function loadSnapshot(args, db) {
+  if (args.snapshot) {
+    const snap = await db.collection('snapshots').doc(args.snapshot).get();
+    if (!snap.exists) {
+      const all = await db.collection('snapshots').select().get();
+      const dates = all.docs.map((d) => d.id);
+      throw new Error(
+        `No snapshot for ${args.snapshot} in Firestore. ` +
+        (dates.length ? `Available: ${dates.join(', ')}` : 'The snapshots collection is empty.')
+      );
+    }
+    // Firestore holds native timestamps; tag them so both sources look alike.
+    return { source: `Firestore snapshots/${args.snapshot}`, parsed: serialiseValue(snap.data()) };
+  }
+
+  const file = path.resolve(args.file);
+  if (!fs.existsSync(file)) throw new Error(`Snapshot file not found: ${file}`);
+  return { source: file, parsed: JSON.parse(fs.readFileSync(file, 'utf8')) };
+}
+
 (async () => {
   let args;
   try {
@@ -149,7 +177,7 @@ function initFirestore() {
     process.exit(1);
   }
 
-  if (args.help || !args.file) {
+  if (args.help || (!args.file && !args.snapshot)) {
     printUsage();
     process.exit(args.help ? 0 : 1);
   }
@@ -159,13 +187,17 @@ function initFirestore() {
     process.exit(1);
   }
 
-  const resolvedFile = path.resolve(args.file);
-  if (!fs.existsSync(resolvedFile)) {
-    console.error(`Snapshot file not found: ${resolvedFile}`);
+  if (args.file && args.snapshot) {
+    console.error('Give either a snapshot file or --snapshot, not both.');
+    process.exit(1);
+  }
+  if (args.snapshot && !/^\d{4}-\d{2}-\d{2}$/.test(args.snapshot)) {
+    console.error(`Invalid --snapshot "${args.snapshot}"; expected YYYY-MM-DD.`);
     process.exit(1);
   }
 
-  const parsed = JSON.parse(fs.readFileSync(resolvedFile, 'utf8'));
+  const db = initFirestore();
+  const { source, parsed } = await loadSnapshot(args, db);
   const rawAttendance = extractAttendanceMap(parsed);
   const targetUid = resolveUserFilter(args.user, parsed, rawAttendance);
 
@@ -179,7 +211,6 @@ function initFirestore() {
     })
     .sort(([, a], [, b]) => String(a?.date || '').localeCompare(String(b?.date || '')));
 
-  const db = initFirestore();
   const colRef = db.collection(args.collection);
 
   const beforeSnap = await colRef.get();
@@ -198,7 +229,7 @@ function initFirestore() {
     }
   }
 
-  console.log(`Snapshot:   ${resolvedFile}`);
+  console.log(`Snapshot:   ${source}`);
   if (parsed.takenAt) console.log(`Taken at:   ${parsed.takenAt}`);
   console.log(`Collection: ${args.collection}${process.env.FIRESTORE_EMULATOR_HOST ? ` (emulator ${process.env.FIRESTORE_EMULATOR_HOST})` : ''}`);
   console.log(`Filters:    user=${targetUid || 'ALL'}  month=${args.month || 'ALL'}  overwrite=${args.overwrite}`);
@@ -210,6 +241,13 @@ function initFirestore() {
     console.log(
       `  [${action.toUpperCase().padEnd(9)}] ${docId}  date=${data.date || '—'}  status=${data.status || '—'}  hours=${data.hours || '0.00'}`
     );
+  }
+
+  // Snapshots from before the 10 December 2026 pay fix carry the old figures.
+  const preFix = toWrite.filter(([, d]) => d.status === 'Present' && !Number.isInteger(d.minutes)).length;
+  if (preFix) {
+    console.log(`\nNOTE: ${preFix} of these predate the pay fix (no "minutes" field).`);
+    console.log('      Run scripts/recomputeHours.cjs after restoring to correct their hours and salary.');
   }
 
   const projectedAfter = beforeCount + toWrite.filter(([, , a]) => a === 'create').length;

@@ -111,7 +111,9 @@ const DailyDetailPanel = ({ staff, monthDate }) => {
                 {staff.totalHours.toFixed(2)}
               </td>
               <td colSpan={2} className="px-4 py-2 text-[11px] text-[#6B7280]">
-                {staff.weekdayHours.toFixed(2)}h weekday · {staff.weekendHours.toFixed(2)}h weekend
+                {staff.weekdayHours.toFixed(2)}h weekday at Rs. {staff.weekdayRate}/hr
+                {' · '}{staff.saturdayHours.toFixed(2)}h Saturday at Rs. {staff.saturdayRate}/hr
+                {' · '}{staff.sundayHours.toFixed(2)}h Sunday at Rs. {staff.sundayRate}/hr
               </td>
             </tr>
           </tfoot>
@@ -172,7 +174,9 @@ const StaffRow = ({ staff, index, monthDate, onExport }) => {
         <td className="py-3 px-3 text-right text-[#374151] tabular-nums">{staff.daysPresent}</td>
         <td className="py-3 px-3 text-right text-[#1A1D21] font-medium tabular-nums">{staff.totalHours.toFixed(2)}</td>
         <td className="py-3 px-3 text-right text-[#4A90E2] font-semibold tabular-nums">
-          Rs. {staff.estPay.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+          <span title={`Weekdays Rs. ${staff.weekdayRate}/hr, Saturday Rs. ${staff.saturdayRate}/hr, Sunday Rs. ${staff.sundayRate}/hr`}>
+            Rs. {staff.estPay.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+          </span>
         </td>
         <td className="py-3 px-3">
           <span className={`inline-flex items-center justify-center px-3 py-1 rounded-[8px] text-[11px] font-medium ${status.tone}`}>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import {
   Archive,
   Download,
@@ -11,14 +11,13 @@ import {
   Clock,
 } from 'lucide-react';
 import { db } from '../../firebase';
-import { requireSupabase } from '../../supabase';
+import { base64ToBlob } from '../../utils/base64ToBlob';
 import { resolveUserPortrait } from '../Layout/AvatarUpload';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function formatMonthLabel(monthKey) {
   if (typeof monthKey !== 'string' || !/^\d{4}-\d{2}$/.test(monthKey)) return monthKey || '—';
@@ -48,16 +47,6 @@ function formatBytes(bytes) {
   if (n <= 0) return '—';
   if (n < 1024) return `${n} B`;
   return `${(n / 1024).toFixed(1)} KB`;
-}
-
-function buildDownloadFileName(row, staffName) {
-  if (!row?.month || !/^\d{4}-\d{2}$/.test(row.month)) return 'Timesheet.xlsx';
-  const [year, month] = row.month.split('-').map(Number);
-  if (row.isTeam) {
-    return `Team_${MONTH_NAMES[month - 1]}_${year}_Timesheet.xlsx`;
-  }
-  const safeName = (staffName || 'Staff').trim().replace(/\s+/g, '_');
-  return `${safeName}_${SHORT_MONTHS[month - 1]}_${year}_Timesheet.xlsx`;
 }
 
 const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
@@ -152,33 +141,31 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
       });
   }, [rows, staffByUid, currentUser?.uid, currentUser?.name, monthFilter, isAdmin, search]);
 
+  // The list only loads metadata; the file itself sits in archiveFiles under
+  // the same id and is read when someone actually asks for it.
   const handleDownload = async (row) => {
-    if (!row?.path) return;
     setDownloadError('');
     setDownloadingId(row.id);
 
     try {
-      const staffName = row.isTeam ? null : (row.displayName || currentUser?.name || 'Staff');
-      const fileName = buildDownloadFileName(row, staffName);
-
-      const { data, error: signErr } = await requireSupabase().storage
-        .from('archives')
-        .createSignedUrl(row.path, 60, { download: fileName });
-
-      if (signErr || !data?.signedUrl) {
-        throw new Error(signErr?.message || 'Could not generate a signed download link.');
+      // For staff, the rules answer "permission denied" when the document does
+      // not exist (there is no userId to check). The row came from their own
+      // list, so here that can only mean the file is missing.
+      const snap = await getDoc(doc(db, 'archiveFiles', row.id)).catch((err) => {
+        if (err.code === 'permission-denied') return null;
+        throw err;
+      });
+      if (!snap?.exists()) {
+        throw new Error(`The file for ${formatMonthLabel(row.month)} is missing from the archive. Please tell the admin.`);
       }
 
-      const link = document.createElement('a');
-      link.href = data.signedUrl;
-      link.download = fileName;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const { base64, contentType, filename } = snap.data();
+      const fileSaver = await import('file-saver');
+      const saveAs = fileSaver.saveAs ?? fileSaver.default?.saveAs ?? fileSaver.default;
+      saveAs(base64ToBlob(base64, contentType), filename);
     } catch (err) {
       console.error('Archive download failed:', err);
-      setDownloadError(err.message || 'Download failed. Please sign out and back in to refresh your session.');
+      setDownloadError(err.message || 'Download failed. Please try again.');
     } finally {
       setDownloadingId(null);
     }
@@ -328,7 +315,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#4A90E2] hover:bg-[#3A7FD5] text-white text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5" />
-                                {busy ? 'Signing…' : 'Download'}
+                                {busy ? 'Downloading…' : 'Download'}
                               </button>
                             </td>
                           </tr>
@@ -428,7 +415,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#4A90E2] hover:bg-[#3A7FD5] text-white text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              {busy ? 'Signing…' : 'Download'}
+                              {busy ? 'Downloading…' : 'Download'}
                             </button>
                           </td>
                         </tr>

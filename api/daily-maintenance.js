@@ -3,9 +3,10 @@
 //  Daily Vercel Cron endpoint (`0 22 * * *` -> 22:00 UTC = 03:30 Colombo).
 //
 //  Every run:
-//    1. Dumps raw `attendance` documents for the previous and current month
-//       to `archives/_snapshots/{YYYY-MM-DD}.json` in Supabase Storage.
-//    2. Prunes snapshots strictly older than 60 days.
+//    1. Copies raw `attendance` documents for the previous and current month
+//       into `snapshots/{YYYY-MM-DD}` in Firestore.
+//    2. Prunes snapshots strictly older than 60 days. Nothing else is ever
+//       deleted - not attendance, publicStats, monthlyArchives or archiveFiles.
 //    3. Runs the `publicStats` vs worked-day consistency check and records
 //       it in the snapshot's `statsCheck` block.
 //
@@ -13,24 +14,23 @@
 //  an authenticated manual request passes `?archiveMonth=YYYY-MM`):
 //    4. Generates last month's per-staff and team Excel workbooks using the
 //       same pure builders as the browser exports (`buildTimesheetWorkbook`
-//       and `buildTeamWorkbook`), uploads them to the private `archives`
-//       bucket, and writes metadata documents to `monthlyArchives`.
+//       and `buildTeamWorkbook`). The file goes to `archiveFiles/{id}` as
+//       base64 and its metadata to `monthlyArchives/{id}` under the same id,
+//       so listing archives never reads file bytes.
 //
-//  Server-only secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET,
-//  FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY.
+//  Server-only secrets: CRON_SECRET, FIREBASE_PROJECT_ID,
+//  FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY.
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
-import { createClient } from '@supabase/supabase-js';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
-import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { buildTimesheetWorkbook } from '../src/utils/generateTimesheet.js';
-import { buildTeamWorkbook } from '../src/utils/generateTeamTimesheet.js';
-import { DEFAULT_RATES } from '../src/utils/payroll.js';
+import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { buildTimesheetWorkbook, timesheetFileName } from '../src/utils/generateTimesheet.js';
+import { buildTeamWorkbook, teamTimesheetFileName } from '../src/utils/generateTeamTimesheet.js';
+import { parsePayrollRates, hourlyRateOf, isWorkedRecord } from '../src/utils/payroll.js';
 import { recordMinutes, minutesToHours } from '../src/utils/hours.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const JSON_MIME = 'application/json';
 const SNAPSHOT_RETENTION_DAYS = 60;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -64,7 +64,11 @@ export function colomboParts(now = new Date()) {
   return { year, month, day, dateKey, currentMonth, prevMonth, cutoffDateKey };
 }
 
-/** Tags Firestore Timestamps/Refs so snapshots remain readable and restorable. */
+/**
+ * Tags Firestore Timestamps/Refs so a snapshot can be expressed as plain JSON.
+ * Only for JSON: Firestore reserves field names matching `__.*__`, so tagged
+ * values must never be written back to a document - store the native value.
+ */
 export function serialiseValue(value) {
   if (value === null || value === undefined) return value;
   if (value instanceof Timestamp || (typeof value === 'object' && typeof value.toDate === 'function')) {
@@ -98,28 +102,51 @@ function getAdminFirestore() {
   return getFirestore();
 }
 
-function getServiceSupabase() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variable.');
-  }
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+/** Size of a snapshot expressed as JSON, recorded on the document as `bytes`. */
+export function snapshotBytes(payload) {
+  return Buffer.byteLength(JSON.stringify(serialiseValue(payload), null, 2), 'utf8');
 }
 
-function isWorkedRecord(r) {
-  return r?.status === 'Present' && recordMinutes(r) > 0;
+/** Download name for an archived sheet. No `userName` means the team sheet. */
+export function archiveFileName(month, userName) {
+  const [year, monthNum] = month.split('-').map(Number);
+  const monthDate = new Date(year, monthNum - 1, 1);
+  return userName === undefined
+    ? teamTimesheetFileName(monthDate)
+    : timesheetFileName(monthDate, { name: userName.trim() });
 }
 
 /**
- * Generates and uploads per-staff + team Excel archives for `targetMonth`
- * (`YYYY-MM`) and writes corresponding `monthlyArchives` Firestore records.
+ * `archiveFiles/{id}` document. Shared with scripts/migrateArchivesToFirestore.cjs
+ * so migrated and newly generated files have one shape. A team sheet has no
+ * `userId`, which is what makes it admin-only under firestore.rules.
  */
-export async function archiveMonthSheets({
+export function buildArchiveFileDoc({ userId, month, filename, buffer, createdAt }) {
+  return {
+    ...(userId ? { userId } : {}),
+    month,
+    filename,
+    contentType: XLSX_MIME,
+    base64: buffer.toString('base64'),
+    createdAt,
+  };
+}
+
+/** Writes the file and its metadata together, so neither can exist alone. */
+export async function saveArchive(db, { id, fileDoc, metadata }) {
+  const batch = db.batch();
+  batch.set(db.collection('archiveFiles').doc(id), fileDoc);
+  batch.set(db.collection('monthlyArchives').doc(id), metadata);
+  await batch.commit();
+}
+
+/**
+ * Builds the per-staff + team Excel archives for `targetMonth` (`YYYY-MM`)
+ * without writing anything. Returns `{ id, fileDoc, metadata, buffer }` per
+ * sheet, the team sheet last. Also used by scripts/regenerateArchive.cjs.
+ */
+export async function buildMonthArchives({
   db,
-  supabase,
   targetMonth,
   staffUsers,
   serverTimestamp = () => FieldValue.serverTimestamp(),
@@ -136,13 +163,12 @@ export async function archiveMonthSheets({
       .get(),
   ]);
 
-  const rates = ratesSnap.exists
-    ? { ...DEFAULT_RATES, ...ratesSnap.data() }
-    : DEFAULT_RATES;
+  // Throws if settings/payroll is missing: no sheet is better than wrong pay
+  const rates = parsePayrollRates(ratesSnap.exists ? ratesSnap.data() : null);
 
   const rateByUid = {};
   privSnap.forEach((d) => {
-    rateByUid[d.id] = Number(d.data().hourlyRate ?? rates.weekdayRate);
+    rateByUid[d.id] = hourlyRateOf(d.data());
   });
 
   const recordsByUid = {};
@@ -157,7 +183,7 @@ export async function archiveMonthSheets({
       const records = (recordsByUid[u.uid] || [])
         .slice()
         .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-      const weekdayRate = rateByUid[u.uid] ?? rates.weekdayRate;
+      const weekdayRate = rateByUid[u.uid] ?? hourlyRateOf(null);
 
       let daysPresent = 0;
       let totalMinutes = 0;
@@ -172,64 +198,79 @@ export async function archiveMonthSheets({
       return {
         uid: u.uid,
         name: u.name || 'Unnamed',
+        active: u.active,
         weekdayRate,
         records,
         daysPresent,
         totalHours: Number(totalHours.toFixed(2)),
       };
     })
+    // Someone marked inactive only gets a sheet for a month they have records in
+    .filter((m) => m.active !== false || m.records.length > 0)
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  let staffArchived = 0;
+  const archives = [];
   for (const member of staffForExport) {
     const { workbook } = buildTimesheetWorkbook(monthDate, member.records, { name: member.name });
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
-    const storagePath = `${member.uid}/${targetMonth}.xlsx`;
+    const createdAt = serverTimestamp();
 
-    const { error: uploadErr } = await supabase.storage
-      .from('archives')
-      .upload(storagePath, buffer, { contentType: XLSX_MIME, upsert: true });
-    if (uploadErr) {
-      throw new Error(`Failed uploading ${storagePath}: ${uploadErr.message}`);
-    }
-
-    await db.collection('monthlyArchives').doc(`${member.uid}_${targetMonth}`).set({
-      userId: member.uid,
-      userName: member.name,
-      month: targetMonth,
-      path: storagePath,
-      bytes: buffer.byteLength,
-      daysPresent: member.daysPresent,
-      totalHours: member.totalHours,
-      createdAt: serverTimestamp(),
+    archives.push({
+      id: `${member.uid}_${targetMonth}`,
+      buffer,
+      fileDoc: buildArchiveFileDoc({
+        userId: member.uid,
+        month: targetMonth,
+        filename: archiveFileName(targetMonth, member.name),
+        buffer,
+        createdAt,
+      }),
+      metadata: {
+        userId: member.uid,
+        userName: member.name,
+        month: targetMonth,
+        bytes: buffer.byteLength,
+        daysPresent: member.daysPresent,
+        totalHours: member.totalHours,
+        createdAt,
+      },
     });
-    staffArchived++;
   }
 
   const { workbook: teamWb } = buildTeamWorkbook(ExcelJS, monthDate, staffForExport, rates);
   const teamBuffer = Buffer.from(await teamWb.xlsx.writeBuffer());
-  const teamPath = `_team/${targetMonth}.xlsx`;
-
-  const { error: teamErr } = await supabase.storage
-    .from('archives')
-    .upload(teamPath, teamBuffer, { contentType: XLSX_MIME, upsert: true });
-  if (teamErr) {
-    throw new Error(`Failed uploading ${teamPath}: ${teamErr.message}`);
-  }
-
-  await db.collection('monthlyArchives').doc(`_team_${targetMonth}`).set({
-    month: targetMonth,
-    path: teamPath,
-    bytes: teamBuffer.byteLength,
-    staffCount: staffForExport.length,
-    createdAt: serverTimestamp(),
+  const createdAt = serverTimestamp();
+  archives.push({
+    id: `_team_${targetMonth}`,
+    buffer: teamBuffer,
+    fileDoc: buildArchiveFileDoc({
+      month: targetMonth,
+      filename: archiveFileName(targetMonth),
+      buffer: teamBuffer,
+      createdAt,
+    }),
+    metadata: {
+      month: targetMonth,
+      bytes: teamBuffer.byteLength,
+      staffCount: staffForExport.length,
+      createdAt,
+    },
   });
 
+  return archives;
+}
+
+/** Builds and stores every archive for `targetMonth`. */
+export async function archiveMonthSheets(options) {
+  const archives = await buildMonthArchives(options);
+  for (const archive of archives) await saveArchive(options.db, archive);
+
+  const team = archives.at(-1);
   return {
-    month: targetMonth,
-    staffArchived,
-    teamPath,
-    teamBytes: teamBuffer.byteLength,
+    month: options.targetMonth,
+    staffArchived: archives.length - 1,
+    teamId: team.id,
+    teamBytes: team.buffer.byteLength,
   };
 }
 
@@ -238,7 +279,6 @@ export async function archiveMonthSheets({
  */
 export async function runDailyMaintenance({
   db,
-  supabase,
   now = new Date(),
   forceArchiveMonth = null,
   serverTimestamp = () => FieldValue.serverTimestamp(),
@@ -269,7 +309,7 @@ export async function runDailyMaintenance({
 
   attSnap.forEach((docSnap) => {
     const raw = docSnap.data();
-    attendance[docSnap.id] = serialiseValue(raw);
+    attendance[docSnap.id] = raw;
 
     const uid = raw.userId;
     if (uid) {
@@ -316,36 +356,23 @@ export async function runDailyMaintenance({
     attendance,
   };
 
-  const snapshotPath = `_snapshots/${dateKey}.json`;
-  const snapshotBuffer = Buffer.from(JSON.stringify(snapshotPayload, null, 2), 'utf8');
+  const bytes = snapshotBytes(snapshotPayload);
+  const snapshots = db.collection('snapshots');
+  await snapshots.doc(dateKey).set({ ...snapshotPayload, bytes });
 
-  const { error: snapErr } = await supabase.storage
-    .from('archives')
-    .upload(snapshotPath, snapshotBuffer, { contentType: JSON_MIME, upsert: true });
-  if (snapErr) {
-    throw new Error(`Failed uploading snapshot ${snapshotPath}: ${snapErr.message}`);
-  }
-
-  // Prune snapshots strictly older than 60 days
-  const { data: existingFiles, error: listErr } = await supabase.storage
-    .from('archives')
-    .list('_snapshots', { limit: 1000 });
-  if (listErr) {
-    throw new Error(`Failed listing snapshots: ${listErr.message}`);
-  }
-
-  const toPrune = (existingFiles || [])
-    .filter((f) => {
-      const match = /^(\d{4}-\d{2}-\d{2})\.json$/.exec(f.name || '');
-      return match && match[1] < cutoffDateKey;
-    })
-    .map((f) => `_snapshots/${f.name}`);
+  // Prune snapshots strictly older than 60 days. Ids are date keys, so an id
+  // range finds them; select() with no fields avoids loading their contents.
+  const expired = await snapshots
+    .where(FieldPath.documentId(), '<', cutoffDateKey)
+    .select()
+    .limit(500)
+    .get();
+  const toPrune = expired.docs.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.id));
 
   if (toPrune.length > 0) {
-    const { error: removeErr } = await supabase.storage.from('archives').remove(toPrune);
-    if (removeErr) {
-      throw new Error(`Failed pruning old snapshots: ${removeErr.message}`);
-    }
+    const batch = db.batch();
+    toPrune.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
   }
 
   // Monthly Excel archive on the 2nd (Colombo time), or explicit override
@@ -354,7 +381,6 @@ export async function runDailyMaintenance({
   if (archiveTarget) {
     archiveResult = await archiveMonthSheets({
       db,
-      supabase,
       targetMonth: archiveTarget,
       staffUsers,
       serverTimestamp,
@@ -365,12 +391,12 @@ export async function runDailyMaintenance({
     ok: true,
     dateKey,
     snapshot: {
-      path: snapshotPath,
-      bytes: snapshotBuffer.byteLength,
+      id: dateKey,
+      bytes,
       attendanceDocs: Object.keys(attendance).length,
       months,
       prunedCount: toPrune.length,
-      pruned: toPrune,
+      pruned: toPrune.map((d) => d.id),
       mismatches: statsCheck.filter((s) => s.mismatch),
     },
     archive: archiveResult,
@@ -395,10 +421,8 @@ export default async function handler(req, res) {
 
   try {
     const db = getAdminFirestore();
-    const supabase = getServiceSupabase();
     const summary = await runDailyMaintenance({
       db,
-      supabase,
       now: new Date(),
       forceArchiveMonth: rawMonth ? String(rawMonth) : null,
     });

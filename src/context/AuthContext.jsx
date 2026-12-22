@@ -8,9 +8,7 @@ import {
   updateProfile
 } from 'firebase/auth';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
-
-// Rate previously hardcoded in Dashboard; now the seed for new accounts.
-const DEFAULT_HOURLY_RATE = 240;
+import { DEFAULT_HOURLY_RATE } from '../utils/payroll';
 
 const AuthContext = createContext(null);
 

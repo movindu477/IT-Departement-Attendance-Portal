@@ -20,8 +20,15 @@ import {
   minutesToHours,
   formatDecimalHours,
   formatDuration,
-  payForMinutes,
 } from '../../utils/hours';
+import {
+  DEFAULT_HOURLY_RATE,
+  dayPay,
+  rateLabel,
+  isWeekendDateKey,
+  isWorkedRecord,
+} from '../../utils/payroll';
+import { usePayrollRates } from '../../hooks/usePayrollRates';
 import {
   format,
   startOfMonth,
@@ -62,9 +69,21 @@ const Dashboard = () => {
   const { user, logout } = useAuth();
   const { isDark } = useTheme();
 
-  // Pay rate now comes from userPrivate/{uid} via AuthContext; the literal is
-  // only a fallback for the first render before the profile resolves.
-  const hourlyRate = user?.hourlyRate ?? 240;
+  // Weekday rate from userPrivate/{uid} via AuthContext; the default only
+  // covers the first render before the profile resolves.
+  const hourlyRate = user?.hourlyRate ?? DEFAULT_HOURLY_RATE;
+
+  // Saturday/Sunday rates from settings/payroll. Until they load (or if they
+  // can't be read) a weekend day's pay is null - shown as a dash, never guessed.
+  const { rates: payRates, error: payRatesError } = usePayrollRates();
+  const payFor = (minutes, dateKey) => {
+    if (!minutes) return 0;
+    if (!payRates && isWeekendDateKey(dateKey)) return null;
+    return dayPay(minutes, dateKey, hourlyRate, payRates);
+  };
+  const rateTextFor = (dateKey) => (
+    !payRates && isWeekendDateKey(dateKey) ? 'weekend rate unavailable' : rateLabel(dateKey, hourlyRate, payRates)
+  );
 
   // Navigation states
   const today = new Date();
@@ -384,7 +403,10 @@ const Dashboard = () => {
         // Minutes are authoritative; `hours` is the derived decimal string.
         minutes: recordMinutes(matched),
         hours: formatDecimalHours(recordMinutes(matched)),
-        salary: matched?.salary || 0,
+        // Worked out from the minutes with the shared pay function rather than
+        // read from the stored figure, so it always matches the admin view.
+        salary: isWorkedRecord(matched) ? payFor(recordMinutes(matched), dateKey) : 0,
+        rateText: isWorkedRecord(matched) ? rateTextFor(dateKey) : '',
         reason: matched?.reason || '',
         docId: matched?.id || null
       });
@@ -396,8 +418,9 @@ const Dashboard = () => {
 
   // Duration and day pay for a check-in/check-out pair. Minutes are the
   // source of truth; decimal hours and pay are derived from them (see
-  // utils/hours.js). `valid` is false when out is not after in.
-  const calculateHoursAndSalary = (inStr, outStr) => {
+  // utils/hours.js). `valid` is false when out is not after in. `salary` is
+  // null for a weekend day while the weekend rates are unavailable.
+  const calculateHoursAndSalary = (inStr, outStr, dateKey) => {
     if (!inStr || !outStr) return { minutes: 0, hours: '0.00', salary: 0, valid: false };
     const inNormalized = parseAndFormatTime(inStr, '08:30');
     const outNormalized = parseAndFormatTime(outStr, '17:30');
@@ -406,7 +429,7 @@ const Dashboard = () => {
     return {
       minutes,
       hours: formatDecimalHours(minutes),
-      salary: payForMinutes(minutes, hourlyRate),
+      salary: payFor(minutes, dateKey),
       valid: true,
     };
   };
@@ -472,7 +495,7 @@ const Dashboard = () => {
     const cleanOut = isDayOff ? '' : parseAndFormatTime(outTime, '17:30');
     const calc = isDayOff
       ? { minutes: 0, hours: '0.00', salary: 0, valid: true }
-      : calculateHoursAndSalary(cleanIn, cleanOut);
+      : calculateHoursAndSalary(cleanIn, cleanOut, selectedDay.dateKey);
 
     // A shift that ends at or before it starts would otherwise save as
     // negative or zero hours. Overnight shifts cannot be expressed on one
@@ -482,6 +505,14 @@ const Dashboard = () => {
       setAlert({
         type: 'error',
         message: `Check-out (${cleanOut}) must be later than check-in (${cleanIn}) on the same day.`
+      });
+      return;
+    }
+    if (calc.salary === null) {
+      setIsSaving(false);
+      setAlert({
+        type: 'error',
+        message: `The Saturday/Sunday pay rates couldn't be loaded${payRatesError ? ` (${payRatesError.message})` : ''}, so this day can't be saved yet. Refresh the page and try again.`
       });
       return;
     }
@@ -589,7 +620,10 @@ const Dashboard = () => {
   // Sum integer minutes, then convert once - never sum hours strings.
   const totalWorkedMinutes = daysList.reduce((acc, d) => acc + d.minutes, 0);
   const totalHoursDecimal = formatDecimalHours(totalWorkedMinutes);
-  const totalSalary = daysList.reduce((acc, d) => acc + d.salary, 0);
+  // Null while a worked weekend day's pay is unknown (rates not loaded)
+  const totalSalary = daysList.some(d => d.salary === null)
+    ? null
+    : daysList.reduce((acc, d) => acc + d.salary, 0);
 
   // Working days in the displayed month, and how many have already passed.
   // For a month other than the live one every working day counts as elapsed.
@@ -744,7 +778,7 @@ const Dashboard = () => {
   // Smooth 2.2s count-up animations for all dashboard numbers & stepped bars
   const animWorkedDays = useSmoothNumber(totalWorkedDays, 2200);
   const animMonthlyHours = useSmoothNumber(parseFloat(totalHoursDecimal) || 0, 2200);
-  const animTotalSalary = useSmoothNumber(totalSalary, 2200);
+  const animTotalSalary = useSmoothNumber(totalSalary ?? 0, 2200);
   const animGauge1 = useSmoothNumber(gauge1Val, 2200);
   const animGauge2 = useSmoothNumber(gauge2Val, 2200);
   const animGauge3 = useSmoothNumber(gauge3Val, 2200);
@@ -940,7 +974,7 @@ const Dashboard = () => {
                   <div className="space-y-2.5 text-[12px] text-[#2C3137]">
                     <div className="flex items-center gap-2.5">
                       <span className="truncate">
-                        Rs. {hourlyRate}/hr{user?.jobTitle ? ` · ${user.jobTitle}` : ''}
+                        Rs. {hourlyRate}/hr{payRates ? ` · Sat ${payRates.saturdayRate} · Sun ${payRates.sundayRate}` : ''}{user?.jobTitle ? ` · ${user.jobTitle}` : ''}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5">
@@ -994,9 +1028,11 @@ const Dashboard = () => {
                   <p className="text-[11px] text-[#4B5563] mb-1 truncate">Total Earnings</p>
                   <p
                     className="text-[22px] xl:text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums truncate"
-                    title={`Rs. ${totalSalary.toLocaleString()}`}
+                    title={totalSalary === null
+                      ? "Weekend pay rates couldn't be loaded"
+                      : `Rs. ${totalSalary.toLocaleString()} · weekdays Rs. ${hourlyRate}/hr, Saturday Rs. ${payRates?.saturdayRate}/hr, Sunday Rs. ${payRates?.sundayRate}/hr`}
                   >
-                    {Math.round(animTotalSalary).toLocaleString()}
+                    {totalSalary === null ? '—' : Math.round(animTotalSalary).toLocaleString()}
                   </p>
                   <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
                     <div
@@ -1451,7 +1487,7 @@ const Dashboard = () => {
                             <span className="font-mono font-semibold text-[#1A1D21]">
                               {(() => {
                                 if (status === 'Day Off' || !inTime || !outTime) return '0h 0m (0.00 hrs)';
-                                const c = calculateHoursAndSalary(inTime, outTime);
+                                const c = calculateHoursAndSalary(inTime, outTime, renderedDay.dateKey);
                                 return c.valid
                                   ? `${formatDuration(c.minutes)} (${c.hours} hrs)`
                                   : 'Out must be after in';
@@ -1459,9 +1495,18 @@ const Dashboard = () => {
                             </span>
                           </div>
                           <div className="flex justify-between text-[#6B7280] border-t border-slate-100 pt-2">
-                            <span>Day pay</span>
+                            <span>
+                              Day pay{' '}
+                              <span className="text-[10px]">· {rateTextFor(renderedDay.dateKey)}</span>
+                            </span>
                             <span className="font-mono font-semibold text-[#4A90E2]">
-                              Rs. {status === 'Day Off' ? '0.00' : (inTime && outTime ? calculateHoursAndSalary(inTime, outTime).salary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00')}
+                              {(() => {
+                                if (status === 'Day Off' || !inTime || !outTime) return 'Rs. 0.00';
+                                const pay = calculateHoursAndSalary(inTime, outTime, renderedDay.dateKey).salary;
+                                return pay === null
+                                  ? '—'
+                                  : `Rs. ${pay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                              })()}
                             </span>
                           </div>
                         </div>

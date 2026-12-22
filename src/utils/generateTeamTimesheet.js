@@ -11,18 +11,18 @@
 //  Then two columns per staff member: hours, remarks.
 //
 //  Week blocks run Monday -> Sunday, 11-row pitch, block count derived from
-//  the month (4-6), not fixed at 5. Grand-total pay uses each staff member's
-//  own configured weekday rate and a single org-wide weekend premium - see
-//  utils/payroll.js for why, and why that rate is unconfirmed.
+//  the month (4-6), not fixed at 5. Grand-total pay: weekday hours at the
+//  person's own rate, Saturday and Sunday hours at the flat rates in
+//  settings/payroll - see utils/payroll.js.
 //
 //  This export is an admin action, not a staff timesheet submission, so it
 //  never writes a monthlyReports document - that would suppress the SMS
 //  reminder for staff who have not actually exported their own sheet.
 // -----------------------------------------------------------------
 
-import { DEFAULT_RATES } from './payroll.js';
 import { mondayOf } from './calendarUtils.js';
 import { recordMinutes, minutesToHours } from './hours.js';
+import { hourlyRateOf } from './payroll.js';
 
 const ACCOUNTING = '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)';
 const DAY_NAMES  = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -56,11 +56,13 @@ export function teamTimesheetFileName(monthDate) {
  * @param {typeof import('exceljs')} ExcelJS
  * @param {Date}   monthDate  any date inside the target month
  * @param {Array}  staff      [{ uid, name, weekdayRate, records: [{date, hours, reason, status}] }]
- * @param {Object} rates      { weekdayRate, weekendRate } - org default, used when a
- *                             staff member has no individual rate on file
+ * @param {Object} rates      { saturdayRate, sundayRate } from parsePayrollRates()
  * @returns {{ workbook: ExcelJS.Workbook, blocks: number }}
  */
-export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAULT_RATES) {
+export function buildTeamWorkbook(ExcelJS, monthDate, staff, rates) {
+  if (!(rates?.saturdayRate > 0) || !(rates?.sundayRate > 0)) {
+    throw new Error('The team sheet needs the weekend rates from settings/payroll.');
+  }
   const year  = monthDate.getFullYear();
   const month = monthDate.getMonth();
   const first = new Date(year, month, 1);
@@ -107,6 +109,8 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
   let block = 0;
   const wdRows = [];
   const weRows = [];
+  const satRows = [];
+  const sunRows = [];
 
   while (cursor <= last) {
     const top = FIRST_DATA_ROW + block * ROWS_PER_BLOCK;
@@ -140,6 +144,8 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
     const weRow = top + 8; // Sat-Sun
     wdRows.push(wdRow);
     weRows.push(weRow);
+    satRows.push(top + 5);
+    sunRows.push(top + 6);
 
     ws.getCell(wdRow, FIXED_COLS.LABEL).value = 'Week day';
     ws.getCell(weRow, FIXED_COLS.LABEL).value = 'Week end';
@@ -185,9 +191,12 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
       ? { formula: weRows.map(r => `${L}${r}`).join('+') }
       : 0;
 
-    const weekdayRate = Number(sc.staff.weekdayRate) || rates.weekdayRate;
+    // Saturdays and Sundays are paid differently, so they are summed
+    // separately here rather than through the combined "Week end" row.
+    const weekdayRate = hourlyRateOf({ hourlyRate: sc.staff.weekdayRate });
+    const cells = rows => rows.map(r => `${L}${r}`).join('+');
     ws.getCell(grandRow, sc.hoursCol).value = {
-      formula: `${L}${wdTotalRow}*${weekdayRate}+${L}${weTotalRow}*${rates.weekendRate}`,
+      formula: `${L}${wdTotalRow}*${weekdayRate}+(${cells(satRows)})*${rates.saturdayRate}+(${cells(sunRows)})*${rates.sundayRate}`,
     };
   });
 
@@ -195,11 +204,11 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
   ws.getRow(weTotalRow).eachCell(c => { c.font = { bold: true }; });
   ws.getRow(grandRow).eachCell(c => { c.font = { bold: true }; });
 
-  // ---- rate assumption note, kept visible rather than buried in a formula
+  // ---- rates, kept visible rather than buried in a formula
   const noteRow = grandRow + 2;
   ws.mergeCells(noteRow, 1, noteRow, colCount);
   const note = ws.getCell(noteRow, 1);
-  note.value = `Rates: weekday pay uses each staff member's own configured rate; weekend hours assumed at Rs. ${rates.weekendRate}/hr (unconfirmed - verify before processing salaries). Grand total = weekday hrs x weekday rate + weekend hrs x weekend rate.`;
+  note.value = `Rates: weekdays at each staff member's own rate; Saturday Rs. ${rates.saturdayRate}/hr and Sunday Rs. ${rates.sundayRate}/hr for everyone. Grand total = weekday hrs x own rate + Saturday hrs x ${rates.saturdayRate} + Sunday hrs x ${rates.sundayRate}.`;
   note.font = { italic: true, size: 9, color: { argb: 'FF888888' } };
 
   // ---- number formats -----------------------------------------------
@@ -222,7 +231,7 @@ export function buildTeamWorkbook(ExcelJS, monthDate, staff = [], rates = DEFAUL
  * @param {Object} rates
  * @returns {Promise<string>} the file name written
  */
-export async function generateTeamTimesheet(monthDate, staff, rates = DEFAULT_RATES) {
+export async function generateTeamTimesheet(monthDate, staff, rates) {
   const ExcelJS = (await import('exceljs')).default;
   const { workbook } = buildTeamWorkbook(ExcelJS, monthDate, staff, rates);
 

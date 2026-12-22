@@ -266,7 +266,11 @@ const TopAttendance = ({
                             : 'Not logged'}
                       </td>
                       <td className="py-3 px-2 text-[#374151] truncate max-w-[180px]">
-                        {day.reason || (worked ? `Rs. ${day.salary.toFixed(0)} earned` : 'Click to log')}
+                        {day.reason || (worked
+                          ? (day.salary === null
+                            ? 'Pay unavailable'
+                            : `Rs. ${day.salary.toFixed(0)} earned${day.isWeekend ? ` · ${day.rateText}` : ''}`)
+                          : 'Click to log')}
                       </td>
                       <td className="py-3 pl-2 pr-1">
                         <span

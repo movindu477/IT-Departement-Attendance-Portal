@@ -34,7 +34,8 @@ const PayrollAnalyticsPage = () => {
         <div>
           <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight">Payroll Analytics</h2>
           <p className="text-[11.5px] text-slate-500 mt-0.5">
-            Weekday pay uses each person's own rate; weekend hours at Rs. {rates.weekendRate}/hr (unconfirmed default).
+            Weekdays at each person's own rate
+            {rates && `; Saturday Rs. ${rates.saturdayRate}/hr and Sunday Rs. ${rates.sundayRate}/hr for everyone`}.
           </p>
         </div>
         <div className="px-3.5 py-2 rounded-[10px] bg-[#E5E8EF] text-[12px] font-semibold text-slate-800 tabular-nums">
@@ -73,7 +74,8 @@ const PayrollAnalyticsPage = () => {
                 <th className="px-4 py-2.5 font-medium">Staff</th>
                 <th className="px-3 py-2.5 text-right font-medium">Rate (Rs/hr)</th>
                 <th className="px-3 py-2.5 text-right font-medium">Weekday hrs</th>
-                <th className="px-3 py-2.5 text-right font-medium">Weekend hrs</th>
+                <th className="px-3 py-2.5 text-right font-medium">Sat hrs{rates && ` (Rs. ${rates.saturdayRate})`}</th>
+                <th className="px-3 py-2.5 text-right font-medium">Sun hrs{rates && ` (Rs. ${rates.sundayRate})`}</th>
                 <th className="px-4 py-2.5 text-right font-medium">Est. pay</th>
               </tr>
             </thead>
@@ -95,7 +97,8 @@ const PayrollAnalyticsPage = () => {
                   </td>
                   <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.weekdayRate}</td>
                   <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.weekdayHours.toFixed(2)}</td>
-                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.weekendHours.toFixed(2)}</td>
+                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.saturdayHours.toFixed(2)}</td>
+                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.sundayHours.toFixed(2)}</td>
                   <td className="px-4 py-3 text-right text-[#4A90E2] font-semibold tabular-nums">
                     <AnimatedPay value={s.estPay} />
                   </td>
@@ -103,14 +106,14 @@ const PayrollAnalyticsPage = () => {
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-slate-400 text-xs">No staff for this month.</td>
+                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400 text-xs">No staff for this month.</td>
                 </tr>
               )}
             </tbody>
             {totals && visible.length > 0 && (
               <tfoot>
                 <tr className="text-[12.5px] border-t border-slate-200/80 bg-white/40">
-                  <td colSpan={4} className="px-4 py-3 text-slate-900 font-semibold">Total</td>
+                  <td colSpan={5} className="px-4 py-3 text-slate-900 font-semibold">Total</td>
                   <td className="px-4 py-3 text-right text-[#4A90E2] font-bold tabular-nums">
                     <AnimatedPay value={totalEstPay} />
                   </td>

@@ -9,7 +9,7 @@
 //
 //   minutes  integer, checkOut - checkIn            (added; source of truth)
 //   hours    decimal hours string, e.g. "9.98"      (was hours.minutes "9.59")
-//   salary   round(minutes / 60 * hourlyRate, 2)
+//   salary   dayPay(): own hourlyRate Mon-Fri, settings/payroll Sat/Sun
 //
 // Never touches checkIn, checkOut, date, dayOfWeek, status, reason, userId or
 // updatedAt. Never creates or deletes a document. Writes use
@@ -37,9 +37,9 @@ const {
   diffMinutes,
   formatDecimalHours,
   formatDuration,
-  payForMinutes,
   recordMinutes,
 } = require('../src/utils/hours.js');
+const { dayPay, parsePayrollRates } = require('../src/utils/payroll.js');
 const { computeMonthStats } = require('../src/utils/computeStats.js');
 
 // ---- args -------------------------------------------------------------
@@ -101,6 +101,8 @@ function recentBackup() {
  *   anomaly                   - times present but out <= in or unparseable
  *   change / same             - recomputed figures differ / already right
  */
+let payRates; // settings/payroll, loaded in loadAll()
+
 function plan(r, rate) {
   if (r.status === 'Day Off') return { action: 'skip-dayoff' };
   if (isBlank(r.checkIn) || isBlank(r.checkOut)) return { action: 'skip-empty' };
@@ -109,18 +111,20 @@ function plan(r, rate) {
   if (minutes === null) return { action: 'anomaly' };
 
   const hours = formatDecimalHours(minutes);
-  const salary = payForMinutes(minutes, rate);
+  const salary = dayPay(minutes, r.date, rate, payRates);
   const same = r.minutes === minutes && r.hours === hours && r.salary === salary;
   return { action: same ? 'same' : 'change', minutes, hours, salary };
 }
 
 async function loadAll() {
-  const [attSnap, usersSnap, privSnap, statsSnap] = await Promise.all([
+  const [attSnap, usersSnap, privSnap, statsSnap, ratesSnap] = await Promise.all([
     db.collection('attendance').get(),
     db.collection('users').get(),
     db.collection('userPrivate').get(),
     db.collection('publicStats').get(),
+    db.collection('settings').doc('payroll').get(),
   ]);
+  payRates = parsePayrollRates(ratesSnap.exists ? ratesSnap.data() : null);
   const names = {};
   usersSnap.forEach(d => { names[d.id] = d.data().name || null; });
   const rates = {};

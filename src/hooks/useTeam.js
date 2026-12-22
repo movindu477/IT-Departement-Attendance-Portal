@@ -31,7 +31,8 @@ export function useTeam(monthKey = format(new Date(), 'yyyy-MM')) {
           if (s.month === monthKey) statsByUid[s.uid] = s;
         });
 
-        setMembers(usersSnap.docs.map(d => ({
+        // Someone marked active: false has left - not shown on the team page
+        setMembers(usersSnap.docs.filter(d => d.data().active !== false).map(d => ({
           // users/{uid} documents don't carry a uid field — the doc id is the uid
           uid: d.id,
           ...d.data(),

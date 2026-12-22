@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { collection, getDocs, query, where, doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { DEFAULT_RATES, isWeekendDateKey } from '../utils/payroll';
-import { recordMinutes, minutesToHours } from '../utils/hours';
+import { PAYROLL_SETTINGS_PATH, parsePayrollRates, hourlyRateOf, summarisePay } from '../utils/payroll';
+import { minutesToHours } from '../utils/hours';
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -13,18 +13,19 @@ function monthKeyOf(monthDate) {
 /**
  * All staff attendance for one month, for the read-only admin dashboard.
  *
- * Pay split: weekday hours are paid at each person's own userPrivate rate
- * (the same field the Dashboard already uses), weekend hours at the single
- * org-wide weekend premium in settings/payroll (default in utils/payroll.js).
- * This reuses the existing per-user rate rather than introducing a new
- * weekday/weekend field pair - see admin plan Section 9.3.
+ * Pay comes from summarisePay() in utils/payroll.js - the same function the
+ * staff dashboard and the exports use: weekdays at the person's own rate,
+ * Saturday and Sunday at the flat rates in settings/payroll.
+ *
+ * Someone marked `active: false` is left out, except in a month they have
+ * records for.
  *
  * A permission error is surfaced, not swallowed into an empty list - for a
  * non-admin caller that would otherwise look identical to "no data".
  */
 export function useAdminData(monthDate) {
   const monthKey = monthKeyOf(monthDate);
-  const [state, setState] = useState({ staff: [], totals: null, rates: DEFAULT_RATES, loading: true, error: null });
+  const [state, setState] = useState({ staff: [], totals: null, rates: null, loading: true, error: null });
   const [reloadToken, setReloadToken] = useState(0);
 
   const reload = useCallback(() => setReloadToken(t => t + 1), []);
@@ -38,7 +39,7 @@ export function useAdminData(monthDate) {
         const [usersSnap, privSnap, ratesSnap, attendanceSnap, statsSnap] = await Promise.all([
           getDocs(collection(db, 'users')),
           getDocs(collection(db, 'userPrivate')),
-          getDoc(doc(db, 'settings', 'payroll')),
+          getDoc(doc(db, ...PAYROLL_SETTINGS_PATH)),
           getDocs(query(
             collection(db, 'attendance'),
             where('date', '>=', `${monthKey}-01`),
@@ -48,13 +49,12 @@ export function useAdminData(monthDate) {
         ]);
         if (cancelled) return;
 
-        const rates = ratesSnap.exists()
-          ? { ...DEFAULT_RATES, ...ratesSnap.data() }
-          : DEFAULT_RATES;
+        // Throws if settings/payroll is missing - shown as the page error
+        const rates = parsePayrollRates(ratesSnap.exists() ? ratesSnap.data() : null);
 
         const rateByUid = {};
         privSnap.forEach(d => {
-          rateByUid[d.id] = Number(d.data().hourlyRate ?? rates.weekdayRate);
+          rateByUid[d.id] = hourlyRateOf(d.data());
         });
 
         const statsByUid = {};
@@ -75,30 +75,14 @@ export function useAdminData(monthDate) {
         const staff = usersSnap.docs
           .map(d => ({ uid: d.id, ...d.data() }))
           .filter(u => u.role !== 'admin')
+          .filter(u => u.active !== false || recordsByUid[u.uid]?.length)
           .map(u => {
             const records = (recordsByUid[u.uid] || [])
               .slice()
               .sort((a, b) => a.date.localeCompare(b.date));
-            const weekdayRate = rateByUid[u.uid] ?? rates.weekdayRate;
-
-            let daysPresent = 0;
-            // Accumulate integer minutes; convert to decimal hours once.
-            let weekdayMinutes = 0;
-            let weekendMinutes = 0;
-
-            for (const r of records) {
-              const mins = recordMinutes(r);
-              if (r.status === 'Present' && mins > 0) {
-                daysPresent++;
-                if (isWeekendDateKey(r.date)) weekendMinutes += mins;
-                else weekdayMinutes += mins;
-              }
-            }
-
-            const weekdayHours = minutesToHours(weekdayMinutes);
-            const weekendHours = minutesToHours(weekendMinutes);
-            const totalHours = minutesToHours(weekdayMinutes + weekendMinutes);
-            const estPay = weekdayHours * weekdayRate + weekendHours * rates.weekendRate;
+            const weekdayRate = rateByUid[u.uid] ?? hourlyRateOf(null);
+            const pay = summarisePay(records, weekdayRate, rates);
+            const daysPresent = pay.daysPresent;
             const pubStat = statsByUid[u.uid] || null;
             const claimedDaysPresent = pubStat ? (Number(pubStat.daysPresent) || 0) : null;
             const statsMismatch = claimedDaysPresent !== null && claimedDaysPresent > daysPresent;
@@ -113,10 +97,14 @@ export function useAdminData(monthDate) {
               daysPresent,
               claimedDaysPresent,
               statsMismatch,
-              weekdayHours,
-              weekendHours,
-              totalHours,
-              estPay,
+              weekdayHours: minutesToHours(pay.weekdayMinutes),
+              saturdayHours: minutesToHours(pay.saturdayMinutes),
+              sundayHours: minutesToHours(pay.sundayMinutes),
+              weekendHours: minutesToHours(pay.saturdayMinutes + pay.sundayMinutes),
+              totalHours: minutesToHours(pay.totalMinutes),
+              saturdayRate: rates.saturdayRate,
+              sundayRate: rates.sundayRate,
+              estPay: pay.pay,
             };
           })
           .sort((a, b) => a.name.localeCompare(b.name));
@@ -132,7 +120,7 @@ export function useAdminData(monthDate) {
 
         setState({ staff, totals, rates, loading: false, error: null });
       } catch (e) {
-        if (!cancelled) setState({ staff: [], totals: null, rates: DEFAULT_RATES, loading: false, error: e });
+        if (!cancelled) setState({ staff: [], totals: null, rates: null, loading: false, error: e });
       }
     })();
 

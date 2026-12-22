@@ -60,11 +60,16 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Org-wide payroll config (weekday/weekend hourly rate). Not attendance
-    // data, so the admin-is-read-only rule doesn't apply here - admin is the
-    // only one who should ever see or set pay rates.
+    // Org-wide config. Not attendance data, so the admin-is-read-only rule
+    // doesn't apply here - only admin sets it.
     match /settings/{settingId} {
       allow read, write: if isAdmin();
+    }
+
+    // The flat Saturday/Sunday rates are the same for everyone, and every
+    // staff dashboard needs them to show its own weekend pay.
+    match /settings/payroll {
+      allow read: if request.auth != null;
     }
 
     // Frozen monthly Excel archives - server-written only (Admin SDK bypasses
@@ -73,6 +78,20 @@ service cloud.firestore {
       allow read: if request.auth != null
                   && (isAdmin() || resource.data.userId == request.auth.uid);
       allow write: if false;
+    }
+
+    // The .xlsx itself (base64), under the same id as its monthlyArchives
+    // metadata. Same access: a _team_* file has no userId, so admin only.
+    match /archiveFiles/{archiveId} {
+      allow read: if request.auth != null
+                  && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Nightly raw attendance snapshots. Server-only in both directions -
+    // they hold everyone's times and pay, and no page ever needs them.
+    match /snapshots/{dateKey} {
+      allow read, write: if false;
     }
   }
 }
