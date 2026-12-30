@@ -1,18 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import Avatar from '../Layout/Avatar';
-import ProfileCrystal from '../Profile/ProfileCrystal';
-import ThemeToggle from '../Layout/ThemeToggle';
-import logo2 from '../../assets/images/logo2.png';
+import DetailRows from '../Layout/DetailRows';
+import MonthNav from '../Layout/MonthNav';
+import StaffShell from '../Layout/StaffShell';
 import StatCard from './StatCard';
 import TopAttendance from './TopAttendance';
 import HoursChart from './HoursChart';
 import MonthProgress from './MonthProgress';
 import { useTeam } from '../../hooks/useTeam';
-import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
 import { computeMonthStats } from '../../utils/computeStats';
 import { monthEndBanner } from '../../utils/monthEndReminder';
@@ -50,12 +49,11 @@ import {
   CheckCircle2,
   Trash2,
   AlertCircle,
-  Calendar,
   Mail,
-  Undo2,
-  Redo2,
+  Hash,
+  Wallet,
+  CalendarDays,
   AlignJustify,
-  LogOut,
 } from 'lucide-react';
 
 // Monthly target (160 hrs = standard month)
@@ -69,8 +67,7 @@ const PRESETS = [
 ];
 
 const Dashboard = () => {
-  const { user, logout } = useAuth();
-  const { isDark } = useTheme();
+  const { user } = useAuth();
 
   // Weekday rate from userPrivate/{uid} via AuthContext; the default only
   // covers the first render before the profile resolves.
@@ -772,7 +769,7 @@ const Dashboard = () => {
   })();
 
   const navigate = useNavigate();
-  const [activeNavTab, setActiveNavTab] = useState('dashboard');
+  const location = useLocation();
   const [showDetailedCharts, setShowDetailedCharts] = useState(false);
 
   // Calendar grid built with date-fns over whole Sunday-first weeks
@@ -813,25 +810,40 @@ const Dashboard = () => {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
-  const handleNavAction = (tabKey) => {
-    setActiveNavTab(tabKey);
-    if (tabKey === 'attendance') scrollToId('section-attendance-overview');
-    else if (tabKey === 'team') navigate('/team');
-    else if (tabKey === 'archives') navigate('/archives');
-  };
+  // Sidebar "Attendance" links to /#attendance: bring the table into view
+  useEffect(() => {
+    if (location.hash !== '#attendance') return undefined;
+    const t = setTimeout(() => {
+      document.getElementById('section-attendance-overview')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [location.hash]);
+
+  const firstName = (user?.name || '').trim().split(/\s+/)[0];
+  const hour = today.getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   const staffIdCode = user?.uid
     ? `#PT-${String(user.uid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}`
     : '—';
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-[#E2E5EC] text-[#1A1D21]">
-      <div className="flex-1 flex flex-col overflow-hidden">
+    <StaffShell
+      title={firstName ? `${greeting}, ${firstName}` : greeting}
+      subtitle={format(today, 'EEEE, d MMMM yyyy')}
+      actions={
+        <span className="hidden sm:inline-flex items-center gap-2 h-10 px-4 rounded-full bg-card border border-card-border shadow-card text-[12.5px] font-medium text-ink tabular-nums">
+          <Clock className="w-4 h-4 text-muted" strokeWidth={1.9} />
+          {timeString ? timeString.split(', ').pop() : '—'}
+        </span>
+      }
+    >
+      <div>
 
         {/* Toast */}
         {alert && (
           <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[999] w-[90%] max-w-md animate-fade-in-up">
-            <div className={`flex items-start gap-3 p-4 rounded-2xl border bg-white shadow-[0_2px_12px_rgba(15,23,42,0.08)] ${
+            <div className={`flex items-start gap-3 p-4 rounded-2xl border bg-card shadow-pop ${
               alert.type === 'error'
                 ? 'border-rose-200'
                 : 'border-emerald-200'
@@ -843,68 +855,17 @@ const Dashboard = () => {
                 <h4 className={`font-semibold text-xs uppercase tracking-wider mb-0.5 ${alert.type === 'error' ? 'text-rose-500' : 'text-emerald-600'}`}>
                   {alert.type === 'error' ? 'Error' : 'Success'}
                 </h4>
-                <p className="text-xs text-slate-500 leading-relaxed">{alert.message}</p>
+                <p className="text-xs text-muted leading-relaxed">{alert.message}</p>
               </div>
-              <button onClick={() => setAlert(null)} className="p-1 rounded-lg text-slate-400 hover:text-slate-900 cursor-pointer">
+              <button onClick={() => setAlert(null)} className="p-1 rounded-lg text-muted hover:text-ink cursor-pointer">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
         )}
 
-        {/* ------------------------------- HEADER ------------------------------- */}
-        <header className="shrink-0 px-4 sm:px-6 pt-3.5 pb-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 shrink-0">
-            <img src={logo2} alt="APIIT" className="w-8 h-8 object-contain" />
-            <span className="hidden lg:inline text-[11px] font-medium text-[#6B7280] truncate">
-              {timeString.split(',')[0]}
-            </span>
-          </div>
-
-          {/* Centered tab navigation */}
-          <nav className="flex items-center gap-2 overflow-x-auto no-scrollbar mx-auto">
-            {[
-              { key: 'dashboard', label: 'Dashboard' },
-              { key: 'attendance', label: 'Attendance' },
-              { key: 'team', label: 'Team' },
-              { key: 'archives', label: 'Archives' },
-            ].map((tab) => {
-              const isActive = activeNavTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => handleNavAction(tab.key)}
-                  className={`px-4 sm:px-5 py-2.5 rounded-[12px] text-[12.5px] font-medium transition-all whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'bg-[#4A90E2] text-white shadow-[0_4px_12px_rgba(74,144,226,0.28)]'
-                      : 'bg-[#F2F4F7] text-[#4B5563] border border-white/80 hover:bg-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right theme toggle + user avatar + sign out */}
-          <div className="flex items-center gap-2 shrink-0 justify-end">
-            <ThemeToggle />
-            <Avatar user={user} size={40} />
-            <button
-              type="button"
-              onClick={logout}
-              title="Sign out"
-              aria-label="Sign out"
-              className="w-10 h-10 rounded-[12px] bg-[#F2F4F7] border border-white/80 hover:bg-white hover:text-rose-600 hover:border-rose-200 flex items-center justify-center text-[#1A1D21] transition-colors cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" strokeWidth={1.9} />
-            </button>
-          </div>
-        </header>
-
         {/* ---------------------------- SCROLL AREA ---------------------------- */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 space-y-4">
+        <div className="space-y-4">
 
           {/* Month-end reminder - see utils/monthEndReminder.js */}
           {banner && !bannerDismissed && (
@@ -919,126 +880,91 @@ const Dashboard = () => {
           {/* ============================ TOP ROW ============================ */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
 
-            {/* ---- TOP-LEFT CARD: Staff Details + Hero User Image + 3 Metrics ---- */}
-            <div className="lg:col-span-4 bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col justify-between">
-              {/* Soft sky-blue top-left radial glow matching the reference image */}
-              <div
-                className="pointer-events-none absolute -top-6 -left-6 w-[78%] h-[74%]"
-                style={{
-                  background: isDark
-                    ? 'radial-gradient(circle at 30% 32%, rgba(74, 144, 226, 0.28) 0%, rgba(56, 120, 210, 0.11) 46%, rgba(20, 25, 35, 0) 76%)'
-                    : 'radial-gradient(circle at 30% 32%, rgba(142, 198, 255, 0.85) 0%, rgba(182, 218, 255, 0.45) 44%, rgba(242, 244, 247, 0) 76%)',
-                }}
-              />
-
+            {/* ---- TOP-LEFT CARD: Staff details + 3 metrics ---- */}
+            <div className="lg:col-span-4 bg-card rounded-3xl p-5 border border-card-border shadow-card flex flex-col">
               {/* Card Header */}
-              <div className="flex items-center justify-between relative z-10 mb-1">
-                <h3 className="text-[16px] font-medium text-[#1A1D21] tracking-tight">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[16px] font-medium text-ink tracking-tight">
                   Staff details
                 </h3>
-                <div className="flex items-center gap-2 text-[#1A1D21]">
-                  <button
-                    type="button"
-                    onClick={handlePrevMonth}
-                    title="Previous month"
-                    className="p-1 rounded-lg hover:bg-white/60 transition-colors cursor-pointer"
-                  >
-                    <Undo2 className="w-4 h-4" strokeWidth={1.8} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleNextMonth}
-                    title="Next month"
-                    className="p-1 rounded-lg hover:bg-white/60 transition-colors cursor-pointer"
-                  >
-                    <Redo2 className="w-4 h-4" strokeWidth={1.8} />
-                  </button>
-                </div>
+                <MonthNav
+                  label={`${monthNames[currentMonth].slice(0, 3)} ${currentYear}`}
+                  onPrev={handlePrevMonth}
+                  onNext={handleNextMonth}
+                />
               </div>
 
-              {/* Middle Split: Large User Portrait on Left + User Details on Right */}
-              <div className="relative z-10 flex items-center gap-3.5 sm:gap-4 my-1.5">
-                <div className="shrink-0">
-                  <ProfileCrystal
-                    user={user}
-                    className="w-[150px] sm:w-[168px] h-[188px] sm:h-[202px] rounded-[10px] overflow-hidden"
-                  />
-                </div>
-
-                <div className="min-w-0 flex-1 py-2">
-                  <h2 className="text-[17px] font-semibold text-[#1A1D21] tracking-tight truncate">
+              {/* Who: photo or initials, name and role */}
+              <div className="flex items-center gap-3.5 mt-5 min-w-0">
+                <Avatar user={user} size={56} />
+                <div className="min-w-0">
+                  <h2 className="text-[18px] font-semibold text-ink tracking-tight leading-tight truncate" title={user?.name || undefined}>
                     {user?.name || '—'}
                   </h2>
-                  <p className="text-[11.5px] text-[#6B7280] mt-0.5 mb-4 truncate">
-                    Staff ID: {staffIdCode}
+                  <p className="text-[12px] text-muted mt-0.5 truncate">
+                    {user?.jobTitle || 'IT Department'}
                   </p>
-
-                  <div className="space-y-2.5 text-[12px] text-[#2C3137]">
-                    <div className="flex items-center gap-2.5">
-                      <span className="truncate">
-                        Rs. {hourlyRate}/hr{payRates ? ` · Sat ${payRates.saturdayRate} · Sun ${payRates.sundayRate}` : ''}{user?.jobTitle ? ` · ${user.jobTitle}` : ''}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <Calendar className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
-                      <span className="truncate">
-                        {monthNames[currentMonth]} {currentYear}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <Mail className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
-                      <span className="truncate" title={user?.email || undefined}>
-                        {user?.email || '—'}
-                      </span>
-                    </div>
-                  </div>
                 </div>
               </div>
 
+              <DetailRows
+                className="mt-4 mb-5"
+                rows={[
+                  { icon: Hash, label: 'Staff ID', value: staffIdCode },
+                  { icon: Wallet, label: 'Hourly rate', value: `Rs. ${hourlyRate}/hr` },
+                  {
+                    icon: CalendarDays,
+                    label: 'Weekend rates',
+                    value: payRates ? `Sat ${payRates.saturdayRate} · Sun ${payRates.sundayRate}` : '—',
+                  },
+                  { icon: Mail, label: 'Email', value: user?.email || '—' },
+                ]}
+              />
+
               {/* Bottom 3 Summary Columns with Blue, Orange, and Lime-Green Bars */}
-              <div className="relative z-10 grid grid-cols-3 gap-4 pt-2 mt-auto">
+              <div className="grid grid-cols-3 gap-4 mt-auto">
                 <div>
-                  <p className="text-[11px] text-[#4B5563] mb-1 truncate">Total Worked Days</p>
-                  <p className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums">
+                  <p className="text-[11px] text-muted mb-1 truncate">Worked Days</p>
+                  <p className="text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums">
                     {Math.round(animWorkedDays).toLocaleString()}
                   </p>
-                  <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+                  <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#4A90E2]"
+                      className="h-full rounded-full bg-blue"
                       style={{ width: `${animBarFill}%` }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <p className="text-[11px] text-[#4B5563] mb-1 truncate">Monthly Hours</p>
+                  <p className="text-[11px] text-muted mb-1 truncate">Monthly Hours</p>
                   <p
-                    className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums"
+                    className="text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums"
                     title={`${formatDuration(totalWorkedMinutes)} (${totalHoursDecimal} decimal hours)`}
                   >
                     {animMonthlyHours.toFixed(2)}
                   </p>
-                  <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+                  <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#F5A623]"
+                      className="h-full rounded-full bg-orange"
                       style={{ width: `${animBarFill}%` }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <p className="text-[11px] text-[#4B5563] mb-1 truncate">Total Earnings</p>
+                  <p className="text-[11px] text-muted mb-1 truncate">Total Earnings</p>
                   <p
-                    className="text-[22px] xl:text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums truncate"
+                    className="text-[22px] xl:text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums truncate"
                     title={totalSalary === null
                       ? "Weekend pay rates couldn't be loaded"
                       : `Rs. ${totalSalary.toLocaleString()} · weekdays Rs. ${hourlyRate}/hr, Saturday Rs. ${payRates?.saturdayRate}/hr, Sunday Rs. ${payRates?.sundayRate}/hr`}
                   >
                     {totalSalary === null ? '—' : Math.round(animTotalSalary).toLocaleString()}
                   </p>
-                  <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+                  <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#95D600]"
+                      className="h-full rounded-full bg-lime"
                       style={{ width: `${animBarFill}%` }}
                     />
                   </div>
@@ -1085,11 +1011,11 @@ const Dashboard = () => {
 
               {/* Wide Stepped Demographics / Breakdown Card */}
               <div
-                className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex-1 flex flex-col justify-between min-h-[218px]"
+                className="bg-card rounded-3xl p-5 border border-card-border shadow-card flex-1 flex flex-col justify-between min-h-[218px]"
               >
                 <div className="flex items-center justify-between gap-3 mb-2">
                   <div>
-                    <h3 className="text-[16px] font-medium text-[#1A1D21] tracking-tight">
+                    <h3 className="text-[16px] font-medium text-ink tracking-tight">
                       Attendance Demographics
                     </h3>
                   </div>
@@ -1098,7 +1024,7 @@ const Dashboard = () => {
                     type="button"
                     onClick={() => setShowDetailedCharts((v) => !v)}
                     title={showDetailedCharts ? 'Show stepped overview' : 'Show detailed weekly & monthly charts'}
-                    className="w-8 h-8 rounded-[10px] bg-[#E4E7EC] hover:bg-[#D8DCE3] text-[#2C3137]
+                    className="w-8 h-8 rounded-[10px] bg-subtle hover:bg-hover text-ink-soft
                                flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <AlignJustify className="w-4 h-4" strokeWidth={1.8} />
@@ -1108,17 +1034,17 @@ const Dashboard = () => {
                 {!showDetailedCharts ? (
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mt-auto pt-3">
                     {/* Bottom-left legend matching the reference image */}
-                    <div className="space-y-2.5 text-[12px] text-[#374151] shrink-0 pb-1">
+                    <div className="space-y-2.5 text-[12px] text-ink-soft shrink-0 pb-1">
                       <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#4A90E2]" />
+                        <span className="w-2 h-2 rounded-full bg-blue" />
                         <span>Worked Days</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#F5A623]" />
+                        <span className="w-2 h-2 rounded-full bg-orange" />
                         <span>Monthly Hours</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#95D600]" />
+                        <span className="w-2 h-2 rounded-full bg-lime" />
                         <span>Weekly Pace</span>
                       </div>
                     </div>
@@ -1127,51 +1053,51 @@ const Dashboard = () => {
                     <div className="flex-1 grid grid-cols-3 items-end">
                       {/* Step 1: Blue */}
                       <div className="flex flex-col">
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#374151] mb-1">
-                          <span className="w-2 h-2 rounded-full bg-[#4A90E2]" />
+                        <div className="flex items-center gap-1.5 text-[11px] text-ink-soft mb-1">
+                          <span className="w-2 h-2 rounded-full bg-blue" />
                           <span className="truncate">
                             Worked: {totalWorkedDays}/{workingDaysElapsed || workingDaysInMonth}d
                           </span>
                         </div>
-                        <span className="text-[24px] font-normal text-[#1A1D21] leading-none mb-2.5 tabular-nums">
+                        <span className="text-[24px] font-normal text-ink leading-none mb-2.5 tabular-nums">
                           {Math.round(animGauge1)}%
                         </span>
                         <div
-                          className="w-full border-t-[3.5px] border-[#4A90E2] bg-gradient-to-b from-[#4A90E2]/40 via-[#4A90E2]/15 to-transparent"
+                          className="w-full border-t-[3.5px] border-blue bg-gradient-to-b from-blue/40 via-blue/15 to-transparent"
                           style={{ height: `${Math.round((animBarFill / 100) * 42)}px` }}
                         />
                       </div>
 
                       {/* Step 2: Orange (Tallest middle step) */}
                       <div className="flex flex-col">
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#374151] mb-1">
-                          <span className="w-2 h-2 rounded-full bg-[#F5A623]" />
+                        <div className="flex items-center gap-1.5 text-[11px] text-ink-soft mb-1">
+                          <span className="w-2 h-2 rounded-full bg-orange" />
                           <span className="truncate">
                             Hours: {totalHoursDecimal}h / {HOURS_TARGET}h
                           </span>
                         </div>
-                        <span className="text-[24px] font-normal text-[#1A1D21] leading-none mb-2.5 tabular-nums">
+                        <span className="text-[24px] font-normal text-ink leading-none mb-2.5 tabular-nums">
                           {Math.round(animGauge2)}%
                         </span>
                         <div
-                          className="w-full border-t-[3.5px] border-[#F5A623] bg-gradient-to-b from-[#F5A623]/40 via-[#F5A623]/15 to-transparent"
+                          className="w-full border-t-[3.5px] border-orange bg-gradient-to-b from-orange/40 via-orange/15 to-transparent"
                           style={{ height: `${Math.round((animBarFill / 100) * 88)}px` }}
                         />
                       </div>
 
                       {/* Step 3: Lime-Green */}
                       <div className="flex flex-col">
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#374151] mb-1">
-                          <span className="w-2 h-2 rounded-full bg-[#95D600]" />
+                        <div className="flex items-center gap-1.5 text-[11px] text-ink-soft mb-1">
+                          <span className="w-2 h-2 rounded-full bg-lime" />
                           <span className="truncate">
                             Week: {weekTotal.toFixed(1)}h ({ currentStreak > 0 ? `${currentStreak}d streak` : `Avg ${avgDayLength.toFixed(1)}h` })
                           </span>
                         </div>
-                        <span className="text-[24px] font-normal text-[#1A1D21] leading-none mb-2.5 tabular-nums">
+                        <span className="text-[24px] font-normal text-ink leading-none mb-2.5 tabular-nums">
                           {Math.round(animGauge3)}%
                         </span>
                         <div
-                          className="w-full border-t-[3.5px] border-[#95D600] bg-gradient-to-b from-[#95D600]/40 via-[#95D600]/15 to-transparent"
+                          className="w-full border-t-[3.5px] border-lime bg-gradient-to-b from-lime/40 via-lime/15 to-transparent"
                           style={{ height: `${Math.round((animBarFill / 100) * 26)}px` }}
                         />
                       </div>
@@ -1222,29 +1148,29 @@ const Dashboard = () => {
 
             {/* ---- BOTTOM-RIGHT: Calendar + Record Editor (4 cols) ---- */}
             <div id="section-calendar" className="lg:col-span-4 space-y-4">
-              <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+              <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card">
                 {/* Calendar Header matching the reference image */}
                 <div className="flex items-center justify-between gap-2 mb-4">
-                  <h3 className="text-[16px] font-medium text-[#1A1D21] tracking-tight">
+                  <h3 className="text-[16px] font-medium text-ink tracking-tight">
                     Calendar
                   </h3>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handlePrevMonth}
                       aria-label="Previous month"
-                      className="w-6 h-6 rounded-full border border-[#4B5563] text-[#2C3137] flex items-center justify-center
-                                 hover:bg-white transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-full bg-subtle text-ink flex items-center justify-center
+                                 hover:bg-hover transition-colors cursor-pointer"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-[12px] font-medium text-[#2C3137] min-w-[92px] text-center">
+                    <span className="text-[12px] font-medium text-ink-soft min-w-[92px] text-center">
                       {monthNames[currentMonth]} {currentYear}
                     </span>
                     <button
                       onClick={handleNextMonth}
                       aria-label="Next month"
-                      className="w-6 h-6 rounded-full border border-[#4B5563] text-[#2C3137] flex items-center justify-center
-                                 hover:bg-white transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-full bg-subtle text-ink flex items-center justify-center
+                                 hover:bg-hover transition-colors cursor-pointer"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -1252,7 +1178,7 @@ const Dashboard = () => {
                 </div>
 
                 {/* Single-letter weekday header row: S M T W T F S */}
-                <div className="grid grid-cols-7 gap-x-1 mb-2 text-center text-[11px] font-medium text-[#6B7280]">
+                <div className="grid grid-cols-7 gap-x-1 mb-2 text-center text-[11px] font-medium text-muted">
                   {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
                     <div key={`${d}-${i}`}>{d}</div>
                   ))}
@@ -1268,7 +1194,7 @@ const Dashboard = () => {
                     if (!day) {
                       return (
                         <div key={key} className="flex flex-col items-center py-0.5 select-none">
-                          <span className="w-8 h-8 flex items-center justify-center text-[12px] text-[#B0B7C3]">
+                          <span className="w-8 h-8 flex items-center justify-center text-[12px] text-faint">
                             {cellDate.getDate()}
                           </span>
                           <span className="h-1" />
@@ -1289,26 +1215,25 @@ const Dashboard = () => {
 
                     // Circle fill reflects attendance marking state; Today and Selected
                     // use offset rings so they never hide the underlying marking color.
-                    let circleCls = 'text-[#2C3137] group-hover:bg-white';
+                    let circleCls = 'text-ink-soft group-hover:bg-hover';
                     if (day.isWeekend && !worked && !isDayOff && !missed) {
-                      circleCls = 'text-[#6B7280] group-hover:bg-white';
+                      circleCls = 'text-muted group-hover:bg-hover';
                     }
                     if (worked) {
-                      circleCls =
-                        'bg-emerald-500 text-white font-semibold shadow-[0_2px_6px_rgba(16,185,129,0.3)] group-hover:bg-emerald-600';
+                      circleCls = 'bg-cal-ok text-cal-ok-ink font-bold group-hover:brightness-110';
                     } else if (isDayOff) {
-                      circleCls =
-                        'bg-amber-500 text-white font-semibold shadow-[0_2px_6px_rgba(245,158,11,0.3)] group-hover:bg-amber-600';
+                      circleCls = 'bg-cal-off text-cal-off-ink font-bold group-hover:brightness-110';
                     } else if (missed) {
-                      circleCls =
-                        'bg-rose-500 text-white font-semibold shadow-[0_2px_6px_rgba(244,63,94,0.3)] group-hover:bg-rose-600';
+                      circleCls = 'bg-cal-miss text-cal-miss-ink font-bold group-hover:brightness-110';
                     }
 
-                    if (isToday && !isSelected) {
-                      circleCls += ' ring-2 ring-[#4A90E2] ring-offset-2 ring-offset-[#F2F4F7]';
+                    // Today is a solid primary dot (its status stays in the
+                    // marker below); the selected day gets a ring
+                    if (isToday) {
+                      circleCls = 'bg-primary text-on-primary font-semibold shadow-pop';
                     }
                     if (isSelected) {
-                      circleCls += ' ring-2 ring-[#141619] ring-offset-2 ring-offset-[#F2F4F7] scale-105';
+                      circleCls += ' ring-2 ring-ink ring-offset-2 ring-offset-card scale-105';
                     }
 
                     return (
@@ -1328,17 +1253,16 @@ const Dashboard = () => {
                         className="flex flex-col items-center py-0.5 cursor-pointer group"
                       >
                         <span
-                          className={`w-8 h-8 rounded-full flex items-center justify-center text-[12px] transition-all ${circleCls}`}
+                          className={`w-9 h-9 rounded-full flex items-center justify-center text-[12px] transition-all ${circleCls}`}
                         >
                           {day.dateNum}
                         </span>
 
                         {/* Matching status indicator dot underneath */}
                         <span className="flex items-center justify-center gap-0.5 h-1.5 mt-1">
-                          {worked && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
-                          {isDayOff && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
-                          {missed && <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />}
-                          {isToday && <span className="w-1.5 h-1.5 rounded-full bg-[#4A90E2]" />}
+                          {isToday && worked && <span className="w-1.5 h-1.5 rounded-full bg-cal-ok" />}
+                          {isToday && isDayOff && <span className="w-1.5 h-1.5 rounded-full bg-cal-off" />}
+                          {isToday && missed && <span className="w-1.5 h-1.5 rounded-full bg-cal-miss" />}
                         </span>
                       </button>
                     );
@@ -1346,21 +1270,21 @@ const Dashboard = () => {
                 </div>
 
                 {/* Bottom Legend matching the highlighted states */}
-                <div className="flex items-center justify-between flex-wrap gap-3 mt-4 pt-3 border-t border-[#E2E6EC]">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#374151]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                <div className="flex items-center justify-between flex-wrap gap-3 mt-4 pt-3 border-t border-line">
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-soft">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cal-ok" />
                     Logged
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#374151]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-soft">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cal-off" />
                     Day Off
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#374151]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-soft">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cal-miss" />
                     Missed
                   </span>
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#374151]">
-                    <span className="w-2.5 h-2.5 rounded-full ring-2 ring-[#4A90E2] ring-inset" />
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink-soft">
+                    <span className="w-2.5 h-2.5 rounded-full bg-primary" />
                     Today
                   </span>
                 </div>
@@ -1373,31 +1297,31 @@ const Dashboard = () => {
               >
                 <div className="record-collapse-inner">
                   {renderedDay && (
-                    <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.04)]">
+                    <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card">
                       <div className="flex justify-between items-start mb-4">
                         <div>
-                          <h4 className="text-[15px] font-semibold text-[#1A1D21]">
+                          <h4 className="text-[15px] font-semibold text-ink">
                             {renderedDay.dateNum} {monthNames[currentMonth]} {currentYear}
                           </h4>
-                          <p className="text-[11px] text-[#6B7280] mt-0.5">
+                          <p className="text-[11px] text-muted mt-0.5">
                             {renderedDay.dayOfWeek}day · {renderedDay.isWeekend ? 'Weekend' : 'Working day'}
                           </p>
                         </div>
                         <button
                           onClick={() => setSelectedDay(null)}
                           aria-label="Close record"
-                          className="w-8 h-8 rounded-full bg-white border border-slate-200/70 text-slate-500
-                                     flex items-center justify-center hover:bg-slate-100 transition-colors cursor-pointer"
+                          className="w-8 h-8 rounded-full bg-inset border border-line text-muted
+                                     flex items-center justify-center hover:bg-hover transition-colors cursor-pointer"
                         >
                           <X className="w-4 h-4" />
                         </button>
                       </div>
 
                       <form onSubmit={handleSave} className="space-y-4">
-                        <div className="flex items-center justify-between p-3 bg-white rounded-2xl border border-white/90">
+                        <div className="flex items-center justify-between p-3 bg-inset rounded-2xl border border-card-border">
                           <div className="text-left">
-                            <label className="text-xs font-medium text-[#1A1D21] block">Day off</label>
-                            <p className="text-[10px] text-[#6B7280]">Mark as a non-working day</p>
+                            <label className="text-xs font-medium text-ink block">Day off</label>
+                            <p className="text-[10px] text-muted">Mark as a non-working day</p>
                           </div>
                           <button
                             type="button"
@@ -1408,7 +1332,7 @@ const Dashboard = () => {
                               else { setInTime('08:30'); setOutTime('17:30'); }
                             }}
                             className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors
-                                        ${status === 'Day Off' ? 'bg-[#4A90E2]' : 'bg-slate-200'}`}
+                                        ${status === 'Day Off' ? 'bg-blue' : 'bg-subtle'}`}
                           >
                             <span className={`pointer-events-none inline-block h-4 w-4 mt-0.5 transform rounded-full bg-white
                                               transition duration-200 ${status === 'Day Off' ? 'translate-x-4.5' : 'translate-x-0.5'}`} />
@@ -1418,7 +1342,7 @@ const Dashboard = () => {
                         <div className={`space-y-4 transition-opacity ${status === 'Day Off' ? 'opacity-40 pointer-events-none' : ''}`}>
                           <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1.5">
-                              <label className="text-[10px] font-medium text-[#6B7280] uppercase tracking-wider block">In</label>
+                              <label className="text-[10px] font-medium text-muted uppercase tracking-wider block">In</label>
                               <div className="relative">
                                 <input
                                   type="text"
@@ -1428,14 +1352,14 @@ const Dashboard = () => {
                                   onBlur={handleInBlur}
                                   placeholder="08:30"
                                   disabled={status === 'Day Off'}
-                                  className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200/70 text-[#1A1D21] text-xs font-mono
-                                             focus:outline-none focus:border-[#4A90E2] transition-colors pr-8"
+                                  className="w-full px-3 py-2 rounded-xl bg-inset border border-line text-ink text-xs font-mono
+                                             focus:outline-none focus:border-primary transition-colors pr-8"
                                 />
-                                <Clock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
+                                <Clock className="w-3.5 h-3.5 text-muted absolute right-3 top-2.5 pointer-events-none" />
                               </div>
                             </div>
                             <div className="space-y-1.5">
-                              <label className="text-[10px] font-medium text-[#6B7280] uppercase tracking-wider block">Out</label>
+                              <label className="text-[10px] font-medium text-muted uppercase tracking-wider block">Out</label>
                               <div className="relative">
                                 <input
                                   type="text"
@@ -1445,10 +1369,10 @@ const Dashboard = () => {
                                   onBlur={handleOutBlur}
                                   placeholder="17:30"
                                   disabled={status === 'Day Off'}
-                                  className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200/70 text-[#1A1D21] text-xs font-mono
-                                             focus:outline-none focus:border-[#4A90E2] transition-colors pr-8"
+                                  className="w-full px-3 py-2 rounded-xl bg-inset border border-line text-ink text-xs font-mono
+                                             focus:outline-none focus:border-primary transition-colors pr-8"
                                 />
-                                <Clock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
+                                <Clock className="w-3.5 h-3.5 text-muted absolute right-3 top-2.5 pointer-events-none" />
                               </div>
                             </div>
                           </div>
@@ -1460,8 +1384,8 @@ const Dashboard = () => {
                                 type="button"
                                 onClick={() => { setInTime(pIn); setOutTime(pOut); }}
                                 disabled={status === 'Day Off'}
-                                className="py-2 px-1.5 rounded-xl bg-white border border-slate-200/70 text-[10px] text-[#4B5563]
-                                           hover:border-[#4A90E2] hover:text-[#4A90E2] transition-colors cursor-pointer disabled:opacity-50"
+                                className="py-2 px-1.5 rounded-xl bg-inset border border-line text-[10px] text-muted
+                                           hover:border-primary hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 {label}
                               </button>
@@ -1470,7 +1394,7 @@ const Dashboard = () => {
                         </div>
 
                         <div className="space-y-1.5">
-                          <label className="text-[10px] font-medium text-[#6B7280] uppercase tracking-wider block">
+                          <label className="text-[10px] font-medium text-muted uppercase tracking-wider block">
                             {status === 'Day Off' ? 'Reason' : 'Task info'}
                           </label>
                           <input
@@ -1478,15 +1402,15 @@ const Dashboard = () => {
                             value={reason}
                             onChange={(e) => setReason(e.target.value)}
                             placeholder={status === 'Day Off' ? 'e.g. Personal holiday' : 'e.g. Web development'}
-                            className="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-200/70 text-[#1A1D21] text-xs
-                                       focus:outline-none focus:border-[#4A90E2] transition-colors"
+                            className="w-full px-3 py-2.5 rounded-xl bg-inset border border-line text-ink text-xs
+                                       focus:outline-none focus:border-primary transition-colors"
                           />
                         </div>
 
-                        <div className="p-3 bg-white rounded-2xl border border-slate-200/70 text-xs space-y-2">
-                          <div className="flex justify-between text-[#6B7280]">
+                        <div className="p-3 bg-inset rounded-2xl border border-line text-xs space-y-2">
+                          <div className="flex justify-between text-muted">
                             <span>Hours</span>
-                            <span className="font-mono font-semibold text-[#1A1D21]">
+                            <span className="font-mono font-semibold text-ink">
                               {(() => {
                                 if (status === 'Day Off' || !inTime || !outTime) return '0h 0m (0.00 hrs)';
                                 const c = calculateHoursAndSalary(inTime, outTime, renderedDay.dateKey);
@@ -1496,12 +1420,12 @@ const Dashboard = () => {
                               })()}
                             </span>
                           </div>
-                          <div className="flex justify-between text-[#6B7280] border-t border-slate-100 pt-2">
+                          <div className="flex justify-between text-muted border-t border-line pt-2">
                             <span>
                               Day pay{' '}
                               <span className="text-[10px]">· {rateTextFor(renderedDay.dateKey)}</span>
                             </span>
-                            <span className="font-mono font-semibold text-[#4A90E2]">
+                            <span className="font-mono font-semibold text-accent">
                               {(() => {
                                 if (status === 'Day Off' || !inTime || !outTime) return 'Rs. 0.00';
                                 const pay = calculateHoursAndSalary(inTime, outTime, renderedDay.dateKey).salary;
@@ -1517,8 +1441,8 @@ const Dashboard = () => {
                           <button
                             type="submit"
                             disabled={isSaving}
-                            className="flex-1 py-2.5 rounded-xl bg-[#4A90E2] text-white text-xs font-semibold
-                                       hover:bg-[#3A7FD5] transition-colors cursor-pointer disabled:opacity-50
+                            className="flex-1 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-semibold
+                                       hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50
                                        flex items-center justify-center gap-1.5"
                           >
                             <Save className="w-3.5 h-3.5" />
@@ -1531,7 +1455,7 @@ const Dashboard = () => {
                               onClick={handleDelete}
                               disabled={isSaving}
                               title="Clear record (mark as Day Off)"
-                              className="w-11 rounded-xl bg-white border border-slate-200/70 text-rose-500
+                              className="w-11 rounded-xl bg-inset border border-line text-rose-500
                                          flex items-center justify-center hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -1549,7 +1473,7 @@ const Dashboard = () => {
 
         </div>
       </div>
-    </div>
+    </StaffShell>
   );
 };
 

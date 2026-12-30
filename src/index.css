@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: utilities follow the app theme (html.dark, set by ThemeContext), not the OS setting */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @font-face {
   font-family: 'Poppins';
   src: url('./assets/fonts/Poppins-Light.ttf') format('truetype');
@@ -28,38 +31,145 @@
   font-style: normal;
 }
 
-@theme {
-  /* Surfaces */
-  --color-canvas: #E2E5EC;
-  --color-surface: #F2F4F7;
-  --color-raised: #FFFFFF;
-  --color-subtle: #E4E7EC;
-  --color-line: #E2E6EC;
-  --color-line-strong: #CBD2DC;
+/* =========================================================================
+   DESIGN TOKENS
+   One semantic palette, flipped by html.dark (set by ThemeContext).
+   Light: white cards on a soft pastel wash, black as the primary colour.
+   Dark: true black canvas, charcoal cards, white as the primary colour -
+   neutral greys only, no navy/blue surfaces.
+   Components use these through Tailwind utilities: bg-card, text-ink,
+   border-line, bg-primary text-on-primary, shadow-card, ...
+   ========================================================================= */
+:root {
+  --app: #EDEFF3;
+  --app-wash:
+    radial-gradient(60% 50% at 0% 0%, rgba(196, 181, 253, 0.32) 0%, rgba(196, 181, 253, 0) 70%),
+    radial-gradient(50% 45% at 100% 0%, rgba(147, 197, 253, 0.30) 0%, rgba(147, 197, 253, 0) 70%),
+    radial-gradient(55% 50% at 100% 100%, rgba(167, 243, 208, 0.30) 0%, rgba(167, 243, 208, 0) 70%),
+    radial-gradient(45% 40% at 0% 100%, rgba(254, 215, 170, 0.28) 0%, rgba(254, 215, 170, 0) 70%);
+  --card: #FFFFFF;
+  --card-border: rgba(15, 23, 42, 0.06);
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.10);
+  --pop-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.22);
+  --rail: rgba(255, 255, 255, 0.72);
+  --inset: #F5F6F8;
+  --subtle: #F0F1F4;
+  --hover: #E8EAEE;
+  --line: #ECEEF2;
+  --line-strong: #D9DDE4;
+  --ink: #0B0D12;
+  --ink-soft: #3A404C;
+  --muted: #6B7280;
+  --faint: #A8AFBA;
+  --primary: #0B0D12;
+  --primary-hover: #272B33;
+  --on-primary: #FFFFFF;
+  --accent: #2563EB;
+  --accent-soft: #E7EEFE;
+  --blue: #3B82F6;
+  --orange: #F97316;
+  --lime: #22C55E;
+  --violet: #8B5CF6;
+  --warn: #B45309;
+  --warn-soft: #FEF3E2;
+  --ok-soft: #E8F8EF;
+  --bad-soft: #FDECEF;
+  /* Calendar day fills: solid, with dark numbers for contrast */
+  --cal-ok: #22C55E;
+  --cal-ok-ink: #052E16;
+  --cal-off: #FBBF24;
+  --cal-off-ink: #3B2300;
+  --cal-miss: #EF4444;
+  --cal-miss-ink: #450A0A;
+  --tile-1: #EEEBFF;
+  --tile-2: #E6F1FE;
+  --tile-3: #E5F7EC;
+  --tile-4: #FDEEE3;
+  --scroll: #C9CED7;
+}
 
-  /* Text */
-  --color-ink: #1A1D21;
-  --color-ink-soft: #4B5563;
-  --color-muted: #6B7280;
+html.dark {
+  --app: #000000;
+  --app-wash: none;
+  --card: #111111;
+  --card-border: rgba(255, 255, 255, 0.06);
+  --card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --pop-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.8);
+  --rail: #0B0B0B;
+  --inset: #181818;
+  --subtle: #1B1B1B;
+  --hover: #242424;
+  --line: #222222;
+  --line-strong: #333333;
+  --ink: #F5F5F5;
+  --ink-soft: #CFCFD2;
+  --muted: #8E8E93;
+  --faint: #55555A;
+  --primary: #F5F5F5;
+  --primary-hover: #DCDCDC;
+  --on-primary: #0A0A0A;
+  --accent: #8AB4FF;
+  --accent-soft: rgba(138, 180, 255, 0.12);
+  --blue: #5B9BFF;
+  --orange: #FB8C3C;
+  --lime: #34D399;
+  --violet: #A78BFA;
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.12);
+  --ok-soft: rgba(52, 211, 153, 0.12);
+  --bad-soft: rgba(244, 63, 94, 0.14);
+  --cal-ok: #22C55E;
+  --cal-ok-ink: #04220F;
+  --cal-off: #FBBF24;
+  --cal-off-ink: #2E1B00;
+  --cal-miss: #EF4444;
+  --cal-miss-ink: #3F0808;
+  --tile-1: #141317;
+  --tile-2: #121518;
+  --tile-3: #121614;
+  --tile-4: #171412;
+  --scroll: #2C2C2C;
+}
 
-  /* Accents */
-  --color-mint: #a7f3c8;
-  --color-mint-deep: #7ee8a5;
-  --color-mint-ink: #06301b;
-  --color-azure: #4a90ff;
-  --color-azure-soft: #1e3a6b;
-
-  --color-tone-1: #a629f0;
-  --color-tone-1-ink: #ffffff;
-  --color-tone-2: #1ebbe6;
-  --color-tone-2-ink: #04222b;
-  --color-tone-3: #1ee661;
-  --color-tone-3-ink: #032b13;
-
-  --color-amber: #fbbf24;
-  --color-danger: #f87171;
-  --color-online: #7ee8a5;
-  --color-offline: #4a4a4a;
+@theme inline {
+  --color-app: var(--app);
+  --color-card: var(--card);
+  --color-card-border: var(--card-border);
+  --color-rail: var(--rail);
+  --color-inset: var(--inset);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-blue: var(--blue);
+  --color-orange: var(--orange);
+  --color-lime: var(--lime);
+  --color-violet: var(--violet);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad-soft: var(--bad-soft);
+  --color-cal-ok: var(--cal-ok);
+  --color-cal-ok-ink: var(--cal-ok-ink);
+  --color-cal-off: var(--cal-off);
+  --color-cal-off-ink: var(--cal-off-ink);
+  --color-cal-miss: var(--cal-miss);
+  --color-cal-miss-ink: var(--cal-miss-ink);
+  --color-tile-1: var(--tile-1);
+  --color-tile-2: var(--tile-2);
+  --color-tile-3: var(--tile-3);
+  --color-tile-4: var(--tile-4);
+  --shadow-card: var(--card-shadow);
+  --shadow-pop: var(--pop-shadow);
 }
 
 :root {
@@ -75,195 +185,48 @@ html.dark {
 body {
   font-family: 'Poppins', sans-serif;
   font-weight: 300;
-  background-color: #E2E5EC;
-  color: #1A1D21;
+  background-color: var(--app);
+  color: var(--ink);
   margin: 0;
   padding: 0;
   overflow: hidden;
-  transition: background-color 0.35s cubic-bezier(0.16, 1, 0.3, 1),
-              color 0.25s ease;
+  transition: background-color 0.35s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s ease;
 }
 
-html.dark body {
-  background-color: #0B0E14;
-  color: #F3F6FA;
+/* The page background: soft pastel wash in light, flat black in dark */
+.app-bg {
+  background-color: var(--app);
+  background-image: var(--app-wash);
+  background-attachment: fixed;
 }
 
 /* Smooth theme transition on cards, rails, headers, buttons, and inputs */
-div, aside, header, nav, section, table, tr, td, th, button, input, span, p, h1, h2, h3, h4 {
+div, aside, header, nav, section, table, tr, td, th, button, a, input, span, p, h1, h2, h3, h4 {
   transition-property: background-color, border-color, color, box-shadow;
   transition-duration: 280ms;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* =========================================================================
-   DARK THEME PALETTE OVERRIDES (html.dark)
-   Maps the light reference palette (#E2E5EC canvas, #F2F4F7 cards, #1A1D21 ink)
-   to a cohesive deep-slate dark dashboard theme (#0B0E14 canvas, #141923 cards).
-   ========================================================================= */
-
-/* 1. Outer Canvases */
-html.dark .bg-\[\#E2E5EC\],
-html.dark .bg-\[\#F3F4F6\] {
-  background-color: #0B0E14 !important;
-}
-
-/* 2. Primary Card Surfaces */
-html.dark .bg-\[\#F2F4F7\] {
-  background-color: #141923 !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32) !important;
-}
-
-/* 3. Secondary / Elevated Pill & Input Surfaces */
-html.dark .bg-\[\#E4E7EC\],
-html.dark .bg-\[\#E5E8EF\],
-html.dark .bg-\[\#E2E6EC\] {
-  background-color: #1E2534 !important;
-}
-
-html.dark .hover\:bg-\[\#D8DCE3\]:hover,
-html.dark .hover\:bg-\[\#D5D9E3\]:hover,
-html.dark .hover\:bg-\[\#E4E7EC\]:hover {
-  background-color: #283145 !important;
-}
-
-html.dark .bg-white,
-html.dark .bg-white\/75,
-html.dark .bg-white\/70,
-html.dark .bg-white\/80,
-html.dark .bg-white\/55,
-html.dark .bg-white\/40,
-html.dark .bg-slate-50,
-html.dark .bg-slate-50\/80,
-html.dark .bg-slate-100 {
-  background-color: #1B2230 !important;
-}
-
-html.dark .hover\:bg-white:hover,
-html.dark .hover\:bg-white\/80:hover,
-html.dark .hover\:bg-white\/60:hover,
-html.dark .hover\:bg-white\/50:hover,
-html.dark .hover\:bg-slate-50:hover,
-html.dark .hover\:bg-slate-100:hover {
-  background-color: #242D3F !important;
-}
-
-/* 4. Borders, Dividers & Rings */
-html.dark .border-white\/80,
-html.dark .border-white\/90,
-html.dark .border-white,
-html.dark .border-\[\#E2E6EC\],
-html.dark .border-slate-100,
-html.dark .border-slate-200,
-html.dark .border-slate-200\/70,
-html.dark .border-slate-200\/80 {
-  border-color: #232B3B !important;
-}
-
-html.dark .divide-\[\#E6E9EF\]\/70 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-200\/60 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-200\/50 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-100\/70 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-50 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #212938 !important;
-}
-
-html.dark .ring-offset-\[\#F2F4F7\] {
-  --tw-ring-offset-color: #141923 !important;
-}
-
-html.dark .ring-\[\#141619\] {
-  --tw-ring-color: #F3F6FA !important;
-}
-
-html.dark .border-\[\#4B5563\],
-html.dark .border-\[\#9CA3AF\],
-html.dark .border-\[\#B0B7C3\] {
-  border-color: #38445B !important;
-}
-
-html.dark .text-emerald-700,
-html.dark .text-emerald-600 {
-  color: #34D399 !important;
-}
-
-html.dark .text-amber-700,
-html.dark .text-\[\#A86A24\],
-html.dark .text-\[\#D97706\] {
-  color: #FBBF24 !important;
-}
-
-html.dark .text-\[\#2A6CB8\],
-html.dark .text-\[\#2563EB\],
-html.dark .text-\[\#3B82F6\] {
-  color: #7BB4F7 !important;
-}
-
-html.dark .bg-emerald-100\/80,
-html.dark .bg-emerald-50 {
-  background-color: rgba(16, 185, 129, 0.16) !important;
-}
-
+/* Soft status tints keep their meaning in both themes */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-100,
+html.dark .bg-emerald-100\/80 { background-color: rgba(52, 211, 153, 0.12) !important; }
 html.dark .bg-amber-50,
-html.dark .bg-amber-50\/40 {
-  background-color: rgba(245, 158, 11, 0.12) !important;
-}
+html.dark .bg-amber-50\/40,
+html.dark .bg-amber-100 { background-color: rgba(251, 191, 36, 0.12) !important; }
+html.dark .bg-rose-50,
+html.dark .bg-rose-100 { background-color: rgba(244, 63, 94, 0.12) !important; }
+html.dark .text-emerald-700,
+html.dark .text-emerald-600 { color: #34D399 !important; }
+html.dark .text-amber-700 { color: #FBBF24 !important; }
+html.dark .text-rose-600,
+html.dark .text-rose-700 { color: #FB7185 !important; }
+html.dark .border-rose-200 { border-color: rgba(244, 63, 94, 0.32) !important; }
+html.dark .border-emerald-200 { border-color: rgba(52, 211, 153, 0.3) !important; }
+html.dark .border-amber-200 { border-color: rgba(251, 191, 36, 0.3) !important; }
 
-/* 5. Typography Hierarchy */
-html.dark .text-\[\#1A1D21\],
-html.dark .text-\[\#111315\],
-html.dark .text-slate-900,
-html.dark .text-slate-800 {
-  color: #F3F6FA !important;
-}
-
-html.dark .text-\[\#2C3137\],
-html.dark .text-\[\#374151\],
-html.dark .text-slate-700,
-html.dark .text-slate-600 {
-  color: #C5CDDC !important;
-}
-
-html.dark .text-\[\#4B5563\],
-html.dark .text-\[\#6B7280\],
-html.dark .text-slate-500,
-html.dark .text-slate-400 {
-  color: #8B95A9 !important;
-}
-
-html.dark .text-\[\#B0B7C3\],
-html.dark .text-slate-300 {
-  color: #495368 !important;
-}
-
-/* 6. Status Pills & Badges in Dark Mode */
-html.dark .bg-\[\#CFE3FF\],
-html.dark .bg-\[\#D6E6F9\],
-html.dark .bg-\[\#DCE8F8\] {
-  background-color: rgba(74, 144, 226, 0.18) !important;
-  color: #7BB4F7 !important;
-}
-
-html.dark .bg-\[\#FDE2B8\],
-html.dark .bg-\[\#FADFC2\] {
-  background-color: rgba(245, 166, 35, 0.18) !important;
-  color: #FBBF24 !important;
-}
-
-/* 7. Active Dark Tiles / Buttons in Dark Mode */
-html.dark aside .bg-\[\#141619\] {
-  background-color: #4A90E2 !important;
-  color: #FFFFFF !important;
-  box-shadow: 0 4px 14px rgba(74, 144, 226, 0.38) !important;
-}
-
-html.dark button.bg-\[\#161719\] {
-  background-color: #4A90E2 !important;
-  color: #FFFFFF !important;
-}
-html.dark button.bg-\[\#161719\]:hover {
-  background-color: #3A7FD5 !important;
-}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 
 /* Custom scrollbars inside dashboard lists */
 ::-webkit-scrollbar {
@@ -274,17 +237,11 @@ html.dark button.bg-\[\#161719\]:hover {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #C4CBD6;
+  background: var(--scroll);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #9EA7B6;
-}
-html.dark ::-webkit-scrollbar-thumb {
-  background: #2A3346;
-}
-html.dark ::-webkit-scrollbar-thumb:hover {
-  background: #3B4760;
+  background: var(--faint);
 }
 
 @keyframes fadeInUp {

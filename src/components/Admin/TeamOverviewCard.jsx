@@ -1,13 +1,14 @@
 import React from 'react';
-import { Mail, Undo2, Redo2, ShieldCheck } from 'lucide-react';
+import { format } from 'date-fns';
+import { Mail, ShieldCheck, Clock, Wallet } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
-import ProfileCrystal from '../Profile/ProfileCrystal';
+import Avatar from '../Layout/Avatar';
+import DetailRows from '../Layout/DetailRows';
+import MonthNav from '../Layout/MonthNav';
 
-const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shiftMonth }) => {
+const TeamOverviewCard = ({ totals, online, adminEmail, loading, monthDate, shiftMonth }) => {
   const { user } = useAuth();
-  const { isDark } = useTheme();
   const staffCount = totals?.staffCount ?? 0;
   const daysPresent = totals?.daysPresent ?? 0;
   const onlineCount = online?.length ?? 0;
@@ -18,118 +19,80 @@ const TeamOverviewCard = ({ totals, online, adminEmail, loading, onRefresh, shif
   const animBarFill = useSmoothNumber(100, 2200);
 
   return (
-    <div className="@container bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col justify-between h-full">
-      <div
-        className="pointer-events-none absolute -top-6 -left-6 w-[78%] h-[74%]"
-        style={{
-          background: isDark
-            ? 'radial-gradient(circle at 30% 32%, rgba(74, 144, 226, 0.28) 0%, rgba(56, 120, 210, 0.11) 46%, rgba(20, 25, 35, 0) 76%)'
-            : 'radial-gradient(circle at 30% 32%, rgba(142, 198, 255, 0.85) 0%, rgba(182, 218, 255, 0.45) 44%, rgba(242, 244, 247, 0) 76%)',
-        }}
-      />
-
+    <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card flex flex-col h-full">
       {/* Card Header */}
-      <div className="flex items-center justify-between relative z-10 mb-2">
-        <h3 className="text-[16px] font-medium text-[#1A1D21] tracking-tight">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-[16px] font-medium text-ink tracking-tight">
           Team details
         </h3>
-        <div className="flex items-center gap-2 text-[#1A1D21]">
-          <button
-            type="button"
-            onClick={() => (shiftMonth ? shiftMonth(-1) : onRefresh && onRefresh())}
-            title="Previous month"
-            className="p-1 rounded-lg hover:bg-white/60 transition-colors cursor-pointer"
-          >
-            <Undo2 className="w-4 h-4" strokeWidth={1.8} />
-          </button>
-          <button
-            type="button"
-            onClick={() => (shiftMonth ? shiftMonth(1) : onRefresh && onRefresh())}
-            title="Next month"
-            className="p-1 rounded-lg hover:bg-white/60 transition-colors cursor-pointer"
-          >
-            <Redo2 className="w-4 h-4" strokeWidth={1.8} />
-          </button>
+        {shiftMonth && monthDate && (
+          <MonthNav
+            label={format(monthDate, 'MMM yyyy')}
+            onPrev={() => shiftMonth(-1)}
+            onNext={() => shiftMonth(1)}
+          />
+        )}
+      </div>
+
+      {/* Who: the signed-in admin */}
+      <div className="flex items-center gap-3.5 mt-5 min-w-0">
+        <Avatar user={user} size={56} />
+        <div className="min-w-0">
+          <h4 className="text-[18px] font-semibold text-ink tracking-tight leading-tight truncate" title={user?.name || undefined}>
+            {user?.name || '—'}
+          </h4>
+          <p className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary text-on-primary text-[10.5px] font-medium">
+            <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+            Administrator
+          </p>
         </div>
       </div>
 
-      {/* Middle: crystal on the left, team/admin details on the right - same
-          layout as the staff details card. This card sits in a narrow column
-          (about 320-450px), so the crystal is sized from the card's own width
-          (container queries) to leave the name room. */}
-      <div className="relative z-10 my-1.5 flex items-center gap-3 @md:gap-4">
-        <ProfileCrystal
-          user={user}
-          fallbackSize={88}
-          className="shrink-0 w-[100px] h-[124px] @sm:w-[116px] @sm:h-[144px] @lg:w-[150px] @lg:h-[184px] @xl:w-[168px] @xl:h-[202px] rounded-[10px] overflow-hidden"
-        />
-      <div className="min-w-0 flex-1 py-2">
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 border border-white text-[#2A6CB8] text-[11px] font-medium mb-2.5 shadow-2xs">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#4A90E2]" />
-          <span>Admin Control Panel</span>
-        </div>
-
-        <h4
-          className="text-[18px] @md:text-[19px] font-semibold text-[#1A1D21] tracking-tight leading-snug line-clamp-2 break-words mb-3"
-          title={user?.name || undefined}
-        >
-          {user?.name || '—'}
-        </h4>
-
-        <div className="space-y-2.5 text-[12.5px] text-[#2C3137]">
-          <div className="flex items-center gap-2.5">
-            <span className="truncate">
-              {staffCount} Staff · {onlineCount} Active Now
-            </span>
-          </div>
-          {adminEmail && (
-            <div className="flex items-center gap-2.5">
-              <Mail className="w-3.5 h-3.5 text-[#374151] shrink-0" strokeWidth={1.8} />
-              <span className="truncate" title={adminEmail}>
-                {adminEmail}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-      </div>
+      <DetailRows
+        className="mt-4 mb-5"
+        rows={[
+          { icon: Clock, label: 'Hours logged', value: loading || !totals ? '—' : `${totals.totalHours.toFixed(2)}h` },
+          { icon: Wallet, label: 'Est. payroll', value: loading || !totals ? '—' : `Rs. ${Math.round(totals.estPay).toLocaleString()}` },
+          { icon: Mail, label: 'Email', value: adminEmail || '—' },
+        ]}
+      />
 
       {/* Bottom 3 Summary Columns with Blue, Orange, and Lime-Green Bars */}
-      <div className="relative z-10 grid grid-cols-3 gap-4 pt-3 mt-auto">
+      <div className="grid grid-cols-3 gap-4 mt-auto">
         <div>
-          <p className="text-[11px] text-[#4B5563] mb-1 truncate">Total Staff</p>
-          <p className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums">
+          <p className="text-[11px] text-muted mb-1 truncate">Total Staff</p>
+          <p className="text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums">
             {Math.round(animStaff).toLocaleString()}
           </p>
-          <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+          <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#4A90E2]"
+              className="h-full rounded-full bg-blue"
               style={{ width: `${animBarFill}%` }}
             />
           </div>
         </div>
 
         <div>
-          <p className="text-[11px] text-[#4B5563] mb-1 truncate">Days Present</p>
-          <p className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums">
+          <p className="text-[11px] text-muted mb-1 truncate">Days Present</p>
+          <p className="text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums">
             {Math.round(animDays).toLocaleString()}
           </p>
-          <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+          <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#F5A623]"
+              className="h-full rounded-full bg-orange"
               style={{ width: `${animBarFill}%` }}
             />
           </div>
         </div>
 
         <div>
-          <p className="text-[11px] text-[#4B5563] mb-1 truncate">Online Now</p>
-          <p className="text-[25px] font-normal text-[#1A1D21] tracking-tight leading-none mb-2.5 tabular-nums">
+          <p className="text-[11px] text-muted mb-1 truncate">Online Now</p>
+          <p className="text-[25px] font-normal text-ink tracking-tight leading-none mb-2.5 tabular-nums">
             {Math.round(animOnline).toLocaleString()}
           </p>
-          <div className="h-[3px] w-full rounded-full bg-[#E2E6EC] overflow-hidden">
+          <div className="h-[3px] w-full rounded-full bg-subtle overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#95D600]"
+              className="h-full rounded-full bg-lime"
               style={{ width: `${animBarFill}%` }}
             />
           </div>

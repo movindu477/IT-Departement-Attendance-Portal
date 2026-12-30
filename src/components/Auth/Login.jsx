@@ -54,23 +54,23 @@ const THEMES = {
     '--ok-text': '#047857',
   },
   dark: {
-    '--page': '#05070A',
-    '--shell': '#0E1117',
+    '--page': '#000000',
+    '--shell': '#111111',
     '--shell-border': 'rgba(255,255,255,0.06)',
     '--shell-shadow': '0 40px 90px -40px rgba(0,0,0,0.9)',
-    '--panel': '#151A22',
+    '--panel': '#181818',
     '--panel-border': 'rgba(255,255,255,0.05)',
     '--heading': '#F8FAFC',
-    '--text': '#E5E7EB',
-    '--muted': '#8B95A5',
+    '--text': '#E8E8EA',
+    '--muted': '#8E8E93',
     '--label': '#E5E7EB',
     '--field': 'rgba(255,255,255,0.035)',
     '--field-border': 'rgba(255,255,255,0.09)',
     '--field-hover': 'rgba(255,255,255,0.16)',
     '--field-focus': 'rgba(255,255,255,0.6)',
     '--field-ring': 'rgba(255,255,255,0.07)',
-    '--placeholder': '#6B7280',
-    '--icon': '#8B95A5',
+    '--placeholder': '#5A5A5F',
+    '--icon': '#8E8E93',
     '--btn': '#F8FAFC',
     '--btn-hover': '#E2E8F0',
     '--btn-text': '#0B0E14',
@@ -156,7 +156,7 @@ const Login = () => {
 
   return (
     <div
-      className="h-full w-full overflow-y-auto bg-(--page) text-(--text) transition-colors duration-300"
+      className="h-full w-full overflow-y-auto app-bg text-(--text) transition-colors duration-300"
       style={THEMES[isDark ? 'dark' : 'light']}
     >
       <div className="min-h-full flex p-0 sm:p-4 lg:p-5">

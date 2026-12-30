@@ -90,6 +90,7 @@ const AdminOverviewPage = () => {
             online={online}
             adminEmail={user?.email}
             loading={loading}
+            monthDate={monthDate}
             shiftMonth={shiftMonth}
           />
         </div>
@@ -126,9 +127,9 @@ const AdminOverviewPage = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <div className="lg:col-span-8">
           {loading ? (
-            <div className="bg-[#F2F4F7] rounded-[20px] p-10 border border-white/80 flex flex-col items-center justify-center gap-3 text-slate-400 shadow-[0_2px_10px_rgba(15,23,42,0.03)] h-full min-h-[300px]">
-              <div className="w-9 h-9 rounded-full border-4 border-blue-100 border-t-[#4A90E2] animate-spin" />
-              <p className="text-xs font-medium text-slate-500">Loading staff attendance…</p>
+            <div className="bg-card rounded-3xl p-10 border border-card-border flex flex-col items-center justify-center gap-3 text-muted shadow-card h-full min-h-[300px]">
+              <div className="w-9 h-9 rounded-full border-[3px] border-line border-t-ink animate-spin" />
+              <p className="text-xs font-medium text-muted">Loading staff attendance…</p>
             </div>
           ) : (
             <StaffTable staff={staff} totals={totals} monthDate={monthDate} monthKey={monthKey} />

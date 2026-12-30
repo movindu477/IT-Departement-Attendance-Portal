@@ -1,26 +1,35 @@
 import React, { useMemo, useState } from 'react';
-import { NavLink, Outlet, useOutletContext } from 'react-router-dom';
+import { Outlet, useLocation, useOutletContext } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useAdminData } from '../../hooks/useAdminData';
 import { useTeam } from '../../hooks/useTeam';
-import ThemeToggle from '../Layout/ThemeToggle';
-import logo2 from '../../assets/images/logo2.png';
-import { LogOut, RefreshCw } from 'lucide-react';
+import AppShell from '../Layout/AppShell';
+import { LayoutGrid, Wallet, FileBarChart2, Archive, Users, RefreshCw } from 'lucide-react';
 
-const PILL_TABS = [
-  { label: 'Dashboard', to: '/admin', end: true },
-  { label: 'Payroll', to: '/admin/payroll' },
-  { label: 'Reports', to: '/admin/reports' },
-  { label: 'Archives', to: '/admin/archives' },
-  { label: 'Team', to: '/admin/team' },
+const ADMIN_NAV = [
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutGrid, to: '/admin' },
+  { key: 'payroll', label: 'Payroll', icon: Wallet, to: '/admin/payroll' },
+  { key: 'reports', label: 'Reports', icon: FileBarChart2, to: '/admin/reports' },
+  { key: 'archives', label: 'Archives', icon: Archive, to: '/admin/archives' },
+  { key: 'team', label: 'Team', icon: Users, to: '/admin/team' },
 ];
 
+const PAGE_HEADINGS = {
+  '/admin': ['Overview', "The whole department's attendance, hours and exports at a glance."],
+  '/admin/payroll': ['Payroll', 'Hours and pay for every staff member this month.'],
+  '/admin/reports': ['Reports', 'Monthly report activity and team timesheet exports.'],
+  '/admin/archives': ['Archives', 'Frozen team and individual Excel sheets, stored on the 2nd of each month.'],
+  '/admin/team': ['Team', 'Live online status, last seen activity and this month\'s attendance.'],
+};
+
 /**
- * Top-nav shell shared by every /admin/* page: centered tab bar, refresh,
- * theme toggle, and always-accessible sign-out button in the header.
+ * Shell shared by every /admin/* page: the app sidebar with the admin
+ * sections, a refresh action, and the page's heading.
  */
 const AdminLayout = () => {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
+  const location = useLocation();
+  const [title, subtitle] = PAGE_HEADINGS[location.pathname.replace(/\/$/, '')] || PAGE_HEADINGS['/admin'];
   const today = new Date();
   const [monthDate, setMonthDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
   const [exportError, setExportError] = useState('');
@@ -39,76 +48,44 @@ const AdminLayout = () => {
   };
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-[#E2E5EC] text-[#1A1D21]">
-      <header className="shrink-0 px-4 sm:px-6 pt-3.5 pb-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <img src={logo2} alt="APIIT" className="w-8 h-8 object-contain" />
-          <span className="hidden lg:inline text-[11px] font-medium text-[#6B7280]">
-            Admin Portal
-          </span>
-        </div>
-
-        <nav className="flex items-center gap-2 overflow-x-auto no-scrollbar mx-auto">
-          {PILL_TABS.map(tab => (
-            <NavLink
-              key={tab.to}
-              to={tab.to}
-              end={tab.end}
-              className={({ isActive }) =>
-                `px-4 sm:px-5 py-2.5 rounded-[12px] text-[12.5px] font-medium transition-all whitespace-nowrap ${
-                  isActive
-                    ? 'bg-[#4A90E2] text-white shadow-[0_4px_12px_rgba(74,144,226,0.28)]'
-                    : 'bg-[#F2F4F7] text-[#4B5563] border border-white/80 hover:bg-white'
-                }`
-              }
-            >
-              {tab.label}
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="flex items-center gap-2 shrink-0 justify-end">
-          <ThemeToggle />
-          <button
-            type="button"
-            onClick={reload}
-            title="Refresh"
-            aria-label="Refresh"
-            className="w-10 h-10 rounded-[12px] bg-[#F2F4F7] border border-white/80 hover:bg-white flex items-center justify-center text-[#1A1D21] transition-colors cursor-pointer"
-          >
-            <RefreshCw className="w-4 h-4" strokeWidth={1.9} />
-          </button>
-          <button
-            type="button"
-            onClick={logout}
-            title="Sign out"
-            aria-label="Sign out"
-            className="w-10 h-10 rounded-[12px] bg-[#F2F4F7] border border-white/80 hover:bg-white hover:text-rose-600 hover:border-rose-200 flex items-center justify-center text-[#1A1D21] transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" strokeWidth={1.9} />
-          </button>
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-6 space-y-4">
+    <AppShell
+      nav={ADMIN_NAV}
+      title={title}
+      subtitle={subtitle}
+      user={user}
+      roleLabel="Administrator"
+      onLogout={logout}
+      actions={
+        <button
+          type="button"
+          onClick={reload}
+          title="Refresh"
+          aria-label="Refresh"
+          className="w-10 h-10 rounded-full bg-card border border-card-border shadow-card hover:bg-hover flex items-center justify-center text-ink cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" strokeWidth={1.9} />
+        </button>
+      }
+    >
+      <div className="space-y-4">
         {exportError && (
-          <div className="flex items-center gap-2 p-3 rounded-[16px] bg-[#F2F4F7] border border-rose-200 text-rose-600 text-xs">
+          <div className="flex items-center gap-2 p-3 rounded-2xl bg-card border border-rose-200 text-rose-600 text-xs">
             {exportError}
           </div>
         )}
 
         {error ? (
-          <div className="flex items-start gap-3 p-4 rounded-[20px] bg-[#F2F4F7] border border-rose-200">
+          <div className="flex items-start gap-3 p-4 rounded-3xl bg-card border border-rose-200">
             <div>
               <h4 className="text-sm font-semibold text-rose-600">Could not load admin data</h4>
-              <p className="text-xs text-[#6B7280] mt-0.5">{error.message}</p>
+              <p className="text-xs text-muted mt-0.5">{error.message}</p>
             </div>
           </div>
         ) : (
           <Outlet context={context} />
         )}
       </div>
-    </div>
+    </AppShell>
   );
 };
 

@@ -23,9 +23,9 @@ function LayoutWrapper() {
 
   if (loading) {
     return (
-      <div className="h-screen w-screen bg-[#E2E5EC] flex items-center justify-center text-[#4B5563] transition-colors duration-300">
+      <div className="h-screen w-screen app-bg flex items-center justify-center text-muted transition-colors duration-300">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-full border-4 border-[#4A90E2]/25 border-t-[#4A90E2] animate-spin" />
+          <div className="w-10 h-10 rounded-full border-[3px] border-line border-t-ink animate-spin" />
           <p className="text-sm font-medium tracking-wide">Securing session...</p>
         </div>
       </div>
@@ -33,7 +33,7 @@ function LayoutWrapper() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col font-['Poppins',sans-serif] bg-[#E2E5EC] text-[#1A1D21] transition-colors duration-300">
+    <div className="h-screen w-screen overflow-hidden flex flex-col font-['Poppins',sans-serif] bg-app text-ink transition-colors duration-300">
       <Outlet />
     </div>
   );

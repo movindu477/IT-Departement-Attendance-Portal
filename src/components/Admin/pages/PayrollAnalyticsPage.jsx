@@ -30,16 +30,16 @@ const PayrollAnalyticsPage = () => {
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#F2F4F7] rounded-[20px] px-6 py-4 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center justify-between flex-wrap gap-3">
+      <div className="bg-card rounded-3xl px-6 py-4 border border-card-border shadow-card flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight">Payroll Analytics</h2>
-          <p className="text-[11.5px] text-slate-500 mt-0.5">
+          <h2 className="text-[17px] font-semibold text-ink tracking-tight">Payroll Analytics</h2>
+          <p className="text-[11.5px] text-muted mt-0.5">
             Weekdays at each person's own rate
             {rates && `; Saturday Rs. ${rates.saturdayRate}/hr and Sunday Rs. ${rates.sundayRate}/hr for everyone`}.
           </p>
         </div>
-        <div className="px-3.5 py-2 rounded-[10px] bg-[#E5E8EF] text-[12px] font-semibold text-slate-800 tabular-nums">
-          Total Payroll: <span className="text-[#4A90E2]"><AnimatedPay value={loading ? 0 : totalEstPay} /></span>
+        <div className="px-3.5 py-2 rounded-[10px] bg-subtle text-[12px] font-semibold text-ink tabular-nums">
+          Total Payroll: <span className="text-accent"><AnimatedPay value={loading ? 0 : totalEstPay} /></span>
         </div>
       </div>
 
@@ -52,65 +52,66 @@ const PayrollAnalyticsPage = () => {
         </div>
       </div>
 
-      <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] overflow-hidden">
+      <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card overflow-hidden">
         <div className="pb-4 flex items-center justify-between gap-3">
-          <h3 className="text-[15px] font-semibold text-slate-900 tracking-tight">Pay by Staff</h3>
+          <h3 className="text-[15px] font-semibold text-ink tracking-tight">Pay by Staff</h3>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search staff..."
-              className="pl-8 pr-3 py-1.5 rounded-[10px] bg-[#E5E8EF] text-[11.5px] text-slate-700
-                         placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#4A90E2]/30 w-44 transition-all"
+              className="pl-8 pr-3 py-1.5 rounded-[10px] bg-subtle text-[11.5px] text-ink-soft
+                         placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-primary/15 w-44 transition-all"
             />
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[560px]">
+          <table className="w-full text-left border-collapse md:min-w-[560px]">
             <thead>
-              <tr className="text-[11px] text-slate-500 font-medium border-t border-b border-slate-200/70">
+              <tr className="text-[11px] text-muted font-medium border-t border-b border-line">
                 <th className="px-4 py-2.5 font-medium">Staff</th>
-                <th className="px-3 py-2.5 text-right font-medium">Rate (Rs/hr)</th>
-                <th className="px-3 py-2.5 text-right font-medium">Weekday hrs</th>
-                <th className="px-3 py-2.5 text-right font-medium">Sat hrs{rates && ` (Rs. ${rates.saturdayRate})`}</th>
-                <th className="px-3 py-2.5 text-right font-medium">Sun hrs{rates && ` (Rs. ${rates.sundayRate})`}</th>
+                <th className="hidden md:table-cell px-3 py-2.5 text-right font-medium">Rate (Rs/hr)</th>
+                <th className="hidden md:table-cell px-3 py-2.5 text-right font-medium">Weekday hrs</th>
+                <th className="hidden md:table-cell px-3 py-2.5 text-right font-medium">Sat hrs{rates && ` (Rs. ${rates.saturdayRate})`}</th>
+                <th className="hidden md:table-cell px-3 py-2.5 text-right font-medium">Sun hrs{rates && ` (Rs. ${rates.sundayRate})`}</th>
                 <th className="px-4 py-2.5 text-right font-medium">Est. pay</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/50">
+            <tbody className="divide-y divide-line">
               {visible.map(s => (
-                <tr key={s.uid} className="text-[12.5px] hover:bg-white/50 transition-colors">
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-3">
+                <tr key={s.uid} className="text-[12.5px] hover:bg-hover transition-colors">
+                  <td className="px-4 py-3 max-w-0 w-full md:max-w-none md:w-auto">
+                    <div className="flex items-center gap-3 min-w-0">
                       <Avatar user={s} size={32} />
                       <div className="min-w-0">
-                        <p className="text-slate-900 font-semibold truncate">{s.name}</p>
-                        <p className="text-[10.5px] text-slate-400 truncate">{s.jobTitle || 'Staff'}</p>
+                        <p className="text-ink font-semibold truncate">{s.name}</p>
+                        <p className="text-[10.5px] text-muted truncate">{s.jobTitle || 'Staff'}</p>
                       </div>
                     </div>
                   </td>
-                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.weekdayRate}</td>
-                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.weekdayHours.toFixed(2)}</td>
-                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.saturdayHours.toFixed(2)}</td>
-                  <td className="px-3 py-3 text-right text-slate-600 tabular-nums">{s.sundayHours.toFixed(2)}</td>
-                  <td className="px-4 py-3 text-right text-[#4A90E2] font-semibold tabular-nums">
+                  <td className="hidden md:table-cell px-3 py-3 text-right text-ink-soft tabular-nums">{s.weekdayRate}</td>
+                  <td className="hidden md:table-cell px-3 py-3 text-right text-ink-soft tabular-nums">{s.weekdayHours.toFixed(2)}</td>
+                  <td className="hidden md:table-cell px-3 py-3 text-right text-ink-soft tabular-nums">{s.saturdayHours.toFixed(2)}</td>
+                  <td className="hidden md:table-cell px-3 py-3 text-right text-ink-soft tabular-nums">{s.sundayHours.toFixed(2)}</td>
+                  <td className="px-4 py-3 text-right text-accent font-semibold tabular-nums whitespace-nowrap">
                     <AnimatedPay value={s.estPay} />
                   </td>
                 </tr>
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400 text-xs">No staff for this month.</td>
+                  <td colSpan={6} className="px-5 py-8 text-center text-muted text-xs">No staff for this month.</td>
                 </tr>
               )}
             </tbody>
             {totals && visible.length > 0 && (
               <tfoot>
-                <tr className="text-[12.5px] border-t border-slate-200/80 bg-white/40">
-                  <td colSpan={5} className="px-4 py-3 text-slate-900 font-semibold">Total</td>
-                  <td className="px-4 py-3 text-right text-[#4A90E2] font-bold tabular-nums">
+                <tr className="text-[12.5px] border-t border-line bg-inset">
+                  <td className="md:hidden px-4 py-3 text-ink font-semibold">Total</td>
+                  <td colSpan={5} className="hidden md:table-cell px-4 py-3 text-ink font-semibold">Total</td>
+                  <td className="px-4 py-3 text-right text-accent font-bold tabular-nums whitespace-nowrap">
                     <AnimatedPay value={totalEstPay} />
                   </td>
                 </tr>

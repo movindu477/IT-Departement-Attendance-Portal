@@ -173,8 +173,8 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
 
   if (loading) {
     return (
-      <div className="bg-[#F2F4F7] rounded-[20px] p-10 border border-white/80 flex flex-col items-center justify-center gap-3 text-[#6B7280] shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-        <div className="w-9 h-9 rounded-full border-4 border-blue-100 border-t-[#4A90E2] animate-spin" />
+      <div className="bg-card rounded-3xl p-10 border border-card-border flex flex-col items-center justify-center gap-3 text-muted shadow-card">
+        <div className="w-9 h-9 rounded-full border-[3px] border-line border-t-ink animate-spin" />
         <p className="text-xs font-medium">Loading archived timesheets…</p>
       </div>
     );
@@ -182,11 +182,11 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
 
   if (error) {
     return (
-      <div className="flex items-start gap-3 p-4 rounded-[20px] bg-[#F2F4F7] border border-rose-200">
+      <div className="flex items-start gap-3 p-4 rounded-3xl bg-card border border-rose-200">
         <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
         <div>
           <h4 className="text-sm font-semibold text-rose-600">Could not load archives</h4>
-          <p className="text-xs text-[#6B7280] mt-0.5">{error.message}</p>
+          <p className="text-xs text-muted mt-0.5">{error.message}</p>
         </div>
       </div>
     );
@@ -197,25 +197,25 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
   return (
     <div className="space-y-4">
       {downloadError && (
-        <div className="flex items-start gap-2.5 p-3.5 rounded-[16px] bg-[#F2F4F7] border border-rose-200 text-rose-600 text-xs">
+        <div className="flex items-start gap-2.5 p-3.5 rounded-[16px] bg-card border border-rose-200 text-rose-600 text-xs">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{downloadError}</span>
         </div>
       )}
 
       {!hasAnyArchives ? (
-        <div className="bg-[#F2F4F7] rounded-[20px] p-8 sm:p-10 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] text-center max-w-2xl mx-auto">
-          <div className="w-12 h-12 rounded-2xl bg-[#DCE8F8] text-[#4A90E2] flex items-center justify-center mx-auto mb-4">
+        <div className="bg-card rounded-3xl p-8 sm:p-10 border border-card-border shadow-card text-center max-w-2xl mx-auto">
+          <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mx-auto mb-4">
             <Archive className="w-6 h-6" />
           </div>
-          <h3 className="text-[16px] font-semibold text-[#1A1D21]">
+          <h3 className="text-[16px] font-semibold text-ink">
             No archived months yet
           </h3>
-          <p className="text-[12.5px] text-[#4B5563] mt-2 leading-relaxed">
+          <p className="text-[12.5px] text-muted mt-2 leading-relaxed">
             Monthly Excel sheets are generated and stored automatically on the 2nd of each month.
             December 2026 will be the first full archived month, generated on 2 January 2027.
           </p>
-          <p className="text-[11.5px] text-[#6B7280] mt-3 pt-3 border-t border-[#E2E6EC]">
+          <p className="text-[11.5px] text-muted mt-3 pt-3 border-t border-line">
             Months predating automated archiving (including November 2026 records removed before
             archiving was enabled) cannot be recovered here.
           </p>
@@ -224,13 +224,13 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
         <>
           {/* Filter controls for Admin (or when multiple months exist) */}
           {(isAdmin || availableMonths.length > 1) && (
-            <div className="bg-[#F2F4F7] rounded-[20px] px-5 py-3.5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center justify-between gap-3 flex-wrap">
+            <div className="bg-card rounded-3xl px-5 py-3.5 border border-card-border shadow-card flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11.5px] font-medium text-[#6B7280]">Month:</span>
+                <span className="text-[11.5px] font-medium text-muted">Month:</span>
                 <select
                   value={monthFilter}
                   onChange={(e) => setMonthFilter(e.target.value)}
-                  className="px-3 py-1.5 rounded-[10px] bg-[#E4E7EC] text-[12px] font-medium text-[#1A1D21] focus:outline-none cursor-pointer"
+                  className="px-3 py-1.5 rounded-[10px] bg-subtle text-[12px] font-medium text-ink focus:outline-none cursor-pointer"
                 >
                   <option value="all">All archived months</option>
                   {availableMonths.map((m) => (
@@ -243,13 +243,13 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
 
               {isAdmin && (
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter staff…"
-                    className="pl-8 pr-3 py-1.5 rounded-[10px] bg-[#E4E7EC] text-[12px] text-[#1A1D21] placeholder:text-[#6B7280] focus:outline-none focus:bg-white w-44 transition-colors"
+                    className="pl-8 pr-3 py-1.5 rounded-[10px] bg-subtle text-[12px] text-ink placeholder:text-faint focus:outline-none focus:bg-card w-44 transition-colors"
                   />
                 </div>
               )}
@@ -258,53 +258,53 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
 
           {/* Admin-only Team Sheets section */}
           {isAdmin && (
-            <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] overflow-hidden">
+            <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card overflow-hidden">
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="text-[15.5px] font-semibold text-[#1A1D21] tracking-tight flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#4A90E2]" />
+                  <h3 className="text-[15.5px] font-semibold text-ink tracking-tight flex items-center gap-2">
+                    <Users className="w-4 h-4 text-accent" />
                     Team Payment Sheets
                   </h3>
-                  <p className="text-[11.5px] text-[#6B7280] mt-0.5">
+                  <p className="text-[11.5px] text-muted mt-0.5">
                     Frozen org-wide Excel workbooks captured on the 2nd of each month.
                   </p>
                 </div>
               </div>
 
               {teamRows.length === 0 ? (
-                <p className="py-6 text-center text-xs text-[#6B7280]">
+                <p className="py-6 text-center text-xs text-muted">
                   No team sheets match the selected month filter.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[540px]">
+                  <table className="w-full text-left border-collapse md:min-w-[540px]">
                     <thead>
-                      <tr className="text-[11px] text-[#6B7280] font-normal border-b border-[#E2E6EC]">
+                      <tr className="text-[11px] text-muted font-normal border-b border-line">
                         <th className="py-2.5 px-2 font-normal">Month</th>
-                        <th className="py-2.5 px-3 font-normal text-right">Staff included</th>
-                        <th className="py-2.5 px-3 font-normal">Archived on</th>
-                        <th className="py-2.5 px-3 font-normal text-right">Size</th>
-                        <th className="py-2.5 pl-3 pr-1 font-normal text-right">Download</th>
+                        <th className="hidden sm:table-cell py-2.5 px-3 font-normal text-right">Staff included</th>
+                        <th className="hidden md:table-cell py-2.5 px-3 font-normal">Archived on</th>
+                        <th className="hidden md:table-cell py-2.5 px-3 font-normal text-right">Size</th>
+                        <th className="py-2.5 pl-3 pr-1 font-normal text-right"><span className="sr-only sm:not-sr-only">Download</span></th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E6E9EF]/70">
+                    <tbody className="divide-y divide-line">
                       {teamRows.map((row) => {
                         const busy = downloadingId === row.id;
                         return (
-                          <tr key={row.id} className="text-[12.5px] text-[#1A1D21] hover:bg-white/50 transition-colors">
+                          <tr key={row.id} className="text-[12.5px] text-ink hover:bg-hover transition-colors">
                             <td className="py-3 px-2 font-medium flex items-center gap-2.5">
-                              <span className="w-8 h-8 rounded-[9px] bg-[#DCE8F8] text-[#4A90E2] flex items-center justify-center shrink-0">
+                              <span className="w-8 h-8 rounded-full bg-subtle text-ink flex items-center justify-center shrink-0">
                                 <FileSpreadsheet className="w-4 h-4" />
                               </span>
                               <span>{formatMonthLabel(row.month)}</span>
                             </td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[#374151]">
+                            <td className="hidden sm:table-cell py-3 px-3 text-right tabular-nums text-ink-soft">
                               {row.staffCount ?? '—'}
                             </td>
-                            <td className="py-3 px-3 text-[#6B7280]">
+                            <td className="hidden md:table-cell py-3 px-3 text-muted">
                               {formatArchiveDate(row.createdAt)}
                             </td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[#6B7280]">
+                            <td className="hidden md:table-cell py-3 px-3 text-right tabular-nums text-muted">
                               {formatBytes(row.bytes)}
                             </td>
                             <td className="py-3 pl-3 pr-1 text-right">
@@ -312,10 +312,11 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                                 type="button"
                                 onClick={() => handleDownload(row)}
                                 disabled={busy}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#4A90E2] hover:bg-[#3A7FD5] text-white text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                aria-label={busy ? 'Downloading' : 'Download'}
+                                className="inline-flex items-center gap-1.5 p-2 sm:px-3.5 sm:py-1.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5" />
-                                {busy ? 'Downloading…' : 'Download'}
+                                <span className="hidden sm:inline">{busy ? 'Downloading…' : 'Download'}</span>
                               </button>
                             </td>
                           </tr>
@@ -329,12 +330,12 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
           )}
 
           {/* Individual Staff Sheets section */}
-          <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] overflow-hidden">
+          <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card overflow-hidden">
             <div className="mb-4">
-              <h3 className="text-[15.5px] font-semibold text-[#1A1D21] tracking-tight">
+              <h3 className="text-[15.5px] font-semibold text-ink tracking-tight">
                 {isAdmin ? 'Individual Staff Sheets' : 'My Archived Timesheets'}
               </h3>
-              <p className="text-[11.5px] text-[#6B7280] mt-0.5">
+              <p className="text-[11.5px] text-muted mt-0.5">
                 {isAdmin
                   ? 'Per-staff monthly Excel exports frozen at archive time.'
                   : 'Download your frozen monthly Excel timesheets from previous months.'}
@@ -342,63 +343,63 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
             </div>
 
             {staffRows.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#6B7280]">
+              <p className="py-8 text-center text-xs text-muted">
                 No archived staff sheets match your current filter.
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[600px]">
+                <table className="w-full text-left border-collapse md:min-w-[600px]">
                   <thead>
-                    <tr className="text-[11px] text-[#6B7280] font-normal border-b border-[#E2E6EC]">
+                    <tr className="text-[11px] text-muted font-normal border-b border-line">
                       {isAdmin && <th className="py-2.5 px-2 font-normal">Staff member</th>}
                       <th className="py-2.5 px-2 font-normal">Month</th>
-                      <th className="py-2.5 px-3 font-normal text-right">Days present</th>
+                      <th className="hidden sm:table-cell py-2.5 px-3 font-normal text-right">Days present</th>
                       <th className="py-2.5 px-3 font-normal text-right">Total hours</th>
-                      <th className="py-2.5 px-3 font-normal">Archived on</th>
-                      <th className="py-2.5 px-3 font-normal text-right">Size</th>
-                      <th className="py-2.5 pl-3 pr-1 font-normal text-right">Download</th>
+                      <th className="hidden md:table-cell py-2.5 px-3 font-normal">Archived on</th>
+                      <th className="hidden md:table-cell py-2.5 px-3 font-normal text-right">Size</th>
+                      <th className="py-2.5 pl-3 pr-1 font-normal text-right"><span className="sr-only sm:not-sr-only">Download</span></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E6E9EF]/70">
+                  <tbody className="divide-y divide-line">
                     {staffRows.map((row) => {
                       const busy = downloadingId === row.id;
                       const hours = Number(row.totalHours) || 0;
                       return (
-                        <tr key={row.id} className="text-[12.5px] text-[#1A1D21] hover:bg-white/50 transition-colors">
+                        <tr key={row.id} className="text-[12.5px] text-ink hover:bg-hover transition-colors">
                           {isAdmin && (
-                            <td className="py-3 px-2">
-                              <div className="flex items-center gap-2.5">
+                            <td className="py-3 px-2 max-w-0 w-full md:max-w-none md:w-auto">
+                              <div className="flex items-center gap-2.5 min-w-0">
                                 <Avatar user={{ name: row.displayName, avatar: row.avatar }} size={32} />
                                 <div className="min-w-0">
-                                  <p className="font-medium text-[#1A1D21] text-[12.5px] truncate">
+                                  <p className="font-medium text-ink text-[12.5px] truncate">
                                     {row.displayName}
                                   </p>
                                   {row.jobTitle && (
-                                    <p className="text-[10.5px] text-[#6B7280] truncate">{row.jobTitle}</p>
+                                    <p className="text-[10.5px] text-muted truncate">{row.jobTitle}</p>
                                   )}
                                 </div>
                               </div>
                             </td>
                           )}
-                          <td className="py-3 px-2 font-medium">
+                          <td className="py-3 px-2 font-medium whitespace-nowrap">
                             {formatMonthLabel(row.month)}
                           </td>
-                          <td className="py-3 px-3 text-right tabular-nums text-[#374151]">
+                          <td className="hidden sm:table-cell py-3 px-3 text-right tabular-nums text-ink-soft">
                             <span className="inline-flex items-center gap-1 justify-end">
-                              <CalendarCheck className="w-3.5 h-3.5 text-[#4A90E2]" />
+                              <CalendarCheck className="w-3.5 h-3.5 text-accent" />
                               {row.daysPresent ?? 0}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-right tabular-nums font-medium text-[#1A1D21]">
+                          <td className="py-3 px-3 text-right tabular-nums font-medium text-ink">
                             <span className="inline-flex items-center gap-1 justify-end">
-                              <Clock className="w-3.5 h-3.5 text-[#F5A623]" />
+                              <Clock className="w-3.5 h-3.5 text-orange" />
                               {hours.toFixed(2)}h
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-[#6B7280]">
+                          <td className="hidden md:table-cell py-3 px-3 text-muted">
                             {formatArchiveDate(row.createdAt)}
                           </td>
-                          <td className="py-3 px-3 text-right tabular-nums text-[#6B7280]">
+                          <td className="hidden md:table-cell py-3 px-3 text-right tabular-nums text-muted">
                             {formatBytes(row.bytes)}
                           </td>
                           <td className="py-3 pl-3 pr-1 text-right">
@@ -406,10 +407,11 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                               type="button"
                               onClick={() => handleDownload(row)}
                               disabled={busy}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[10px] bg-[#4A90E2] hover:bg-[#3A7FD5] text-white text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                              aria-label={busy ? 'Downloading' : 'Download'}
+                                className="inline-flex items-center gap-1.5 p-2 sm:px-3.5 sm:py-1.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              {busy ? 'Downloading…' : 'Download'}
+                              <span className="hidden sm:inline">{busy ? 'Downloading…' : 'Download'}</span>
                             </button>
                           </td>
                         </tr>
@@ -421,7 +423,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
             )}
           </div>
 
-          <p className="text-[11px] text-[#6B7280] px-1">
+          <p className="text-[11px] text-muted px-1">
             Note: Archives exist from the first automated monthly run onward. Earlier months predating
             the archive system are not available here.
           </p>

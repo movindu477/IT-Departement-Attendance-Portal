@@ -28,7 +28,7 @@ export default function SetupGuide({ error }) {
   };
 
   return (
-    <div className="min-h-screen w-screen bg-canvas text-ink flex flex-col justify-center items-center p-4 sm:p-6 font-['Poppins',sans-serif]">
+    <div className="min-h-screen w-screen app-bg text-ink flex flex-col justify-center items-center p-4 sm:p-6 font-['Poppins',sans-serif]">
       <div className="max-w-2xl w-full bg-subtle/50 backdrop-blur-xl border border-line rounded-2xl p-5 sm:p-8 shadow-2xl relative overflow-hidden">
         {/* Decorative Glow */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
@@ -69,7 +69,7 @@ export default function SetupGuide({ error }) {
               {REQUIRED_VARS.map((v, i) => (
                 <div key={v.name} className="p-3 flex items-center justify-between gap-4 group hover:bg-line-strong/10 transition-colors">
                   <div className="flex-1 min-w-0">
-                    <span className="font-mono text-xs font-semibold text-brand select-all">{v.name}</span>
+                    <span className="font-mono text-xs font-semibold text-accent select-all">{v.name}</span>
                     <span className="block text-[11px] text-muted mt-0.5">{v.desc}</span>
                   </div>
                   <button
@@ -91,7 +91,7 @@ export default function SetupGuide({ error }) {
               </h2>
               <button
                 onClick={handleCopyAll}
-                className="text-[11px] font-medium text-brand hover:text-brand transition-colors flex items-center gap-1"
+                className="text-[11px] font-medium text-accent hover:text-accent transition-colors flex items-center gap-1"
               >
                 {copiedAll ? '✓ Copied template' : 'Copy .env template'}
               </button>
@@ -132,7 +132,7 @@ export default function SetupGuide({ error }) {
             href="https://console.firebase.google.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-brand hover:text-brand transition-colors font-medium flex items-center gap-1"
+            className="text-accent hover:text-accent transition-colors font-medium flex items-center gap-1"
           >
             Firebase Console
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

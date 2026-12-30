@@ -54,15 +54,15 @@ const ReportsPage = () => {
 
   return (
     <div className="space-y-4">
-      <div className="bg-[#F2F4F7] rounded-[20px] px-6 py-4 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] flex items-center justify-between flex-wrap gap-3">
+      <div className="bg-card rounded-3xl px-6 py-4 border border-card-border shadow-card flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight">Monthly Export Reports</h2>
-          <p className="text-[11.5px] text-slate-500 mt-0.5">Who has exported their own timesheet this month, plus the team-wide Excel export.</p>
+          <h2 className="text-[17px] font-semibold text-ink tracking-tight">Monthly Export Reports</h2>
+          <p className="text-[11.5px] text-muted mt-0.5">Who has exported their own timesheet this month, plus the team-wide Excel export.</p>
         </div>
         <button
           onClick={handleTeamExport}
           disabled={exporting}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#4A90E2] hover:bg-[#3B7FD0] text-[12px] font-semibold text-white shadow-[0_2px_8px_rgba(74,144,226,0.28)] transition-colors cursor-pointer disabled:opacity-50"
+          className="flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-primary hover:bg-primary-hover text-[12px] font-semibold text-on-primary transition-colors cursor-pointer disabled:opacity-50"
         >
           <FileSpreadsheet className="w-4 h-4" />
           {exporting ? 'Building…' : 'Download Team Sheet'}
@@ -70,34 +70,34 @@ const ReportsPage = () => {
       </div>
 
       {reportsError && (
-        <p className="text-[12px] text-rose-600 bg-[#F2F4F7] border border-rose-200 rounded-xl px-4 py-2.5 shadow-sm">
+        <p className="text-[12px] text-rose-600 bg-card border border-rose-200 rounded-xl px-4 py-2.5 shadow-sm">
           Could not load export records: {reportsError.message}
         </p>
       )}
 
-      <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] overflow-hidden">
+      <div className="bg-card rounded-3xl p-5 border border-card-border shadow-card overflow-hidden">
         {loadingReports ? (
-          <p className="px-5 py-8 text-center text-slate-400 text-xs">Loading export records…</p>
+          <p className="px-5 py-8 text-center text-muted text-xs">Loading export records…</p>
         ) : (
-          <div className="divide-y divide-slate-200/60">
+          <div className="divide-y divide-line">
             {staff.map((s, idx) => {
               const exported = exportedUids.has(s.uid);
               return (
-                <div key={s.uid} className="flex items-center gap-4 px-3 py-3.5 hover:bg-white/50 rounded-xl transition-colors">
-                  <span className="text-[12px] text-slate-500 font-medium tabular-nums w-6">
+                <div key={s.uid} className="flex items-center gap-4 px-3 py-3.5 hover:bg-hover rounded-xl transition-colors">
+                  <span className="text-[12px] text-muted font-medium tabular-nums w-6">
                     {String(idx + 1).padStart(2, '0')}
                   </span>
                   <Avatar user={s} size={40} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold text-slate-900 truncate">{s.name}</p>
-                    <p className="text-[11px] text-slate-400 truncate">{s.jobTitle || 'Staff'}</p>
+                    <p className="text-[13px] font-semibold text-ink truncate">{s.name}</p>
+                    <p className="text-[11px] text-muted truncate">{s.jobTitle || 'Staff'}</p>
                   </div>
                   {exported ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] text-[11px] font-medium bg-[#D6E6F9] text-[#2A6CB8]">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium bg-ok-soft text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Exported
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] text-[11px] font-medium bg-[#FADFC2] text-[#A86A24]">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium bg-warn-soft text-warn">
                       <Circle className="w-3.5 h-3.5" /> Pending
                     </span>
                   )}
@@ -105,7 +105,7 @@ const ReportsPage = () => {
               );
             })}
             {staff.length === 0 && (
-              <p className="px-5 py-8 text-center text-slate-400 text-xs">No staff to show.</p>
+              <p className="px-5 py-8 text-center text-muted text-xs">No staff to show.</p>
             )}
           </div>
         )}

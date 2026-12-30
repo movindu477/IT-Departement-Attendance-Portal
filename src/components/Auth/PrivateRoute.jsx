@@ -13,9 +13,9 @@ const PrivateRoute = ({ children }) => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center text-ink-soft">
+      <div className="min-h-screen app-bg flex items-center justify-center text-muted">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-full border-4 border-brand/20 border-t-brand animate-spin" />
+          <div className="w-10 h-10 rounded-full border-[3px] border-line border-t-ink animate-spin" />
           <p className="text-sm font-medium tracking-wide">Securing session...</p>
         </div>
       </div>

@@ -1,34 +1,18 @@
 import React from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { useSmoothNumber } from '../../hooks/useSmoothNumber';
-import { useTheme } from '../../context/ThemeContext';
 
+// Each tone: a tinted tile, the accent used for the bar and glow
 const TONES = {
-  1: { color: '#4A90E2', triangleClass: 'text-[#4A90E2]', isDown: false },
-  2: { color: '#F5A623', triangleClass: 'text-[#F5A623]', isDown: true },
-  3: { color: '#95D600', triangleClass: 'text-[#95D600]', isDown: false },
+  1: { tile: 'bg-tile-2', bar: 'bg-blue', glow: 'bg-blue/20', isDown: false },
+  2: { tile: 'bg-tile-4', bar: 'bg-orange', glow: 'bg-orange/20', isDown: true },
+  3: { tile: 'bg-tile-3', bar: 'bg-lime', glow: 'bg-lime/20', isDown: false },
 };
 
-function polarToCartesian(cx, cy, r, angleDeg) {
-  const rad = (angleDeg * Math.PI) / 180;
-  return {
-    x: cx + r * Math.cos(rad),
-    y: cy + r * Math.sin(rad),
-  };
-}
-
-function describeArc(cx, cy, r, startAngle, endAngle) {
-  const safeEnd = Math.max(startAngle + 0.5, endAngle);
-  const start = polarToCartesian(cx, cy, r, startAngle);
-  const end = polarToCartesian(cx, cy, r, safeEnd);
-  const largeArcFlag = safeEnd - startAngle <= 180 ? '0' : '1';
-  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
-
 /**
- * Sweeping bottom-right arc gauge card matching the reference UI ("Vitals
- * Stability", "Treatment Progress", "Medication Adherence") with smooth 2.2s
- * count-up and arc sweep animations.
+ * Metric tile: label and an optional action at the top, a large value that
+ * counts up, a dark chip with the change, and a progress bar for `percentage`.
+ * Used on the staff dashboard and (through GaugeCard) the admin overview.
  */
 const StatCard = ({
   label,
@@ -43,12 +27,10 @@ const StatCard = ({
   onAction,
   actionLabel,
 }) => {
-  const { isDark } = useTheme();
   const t = TONES[tone] ?? TONES[1];
-  const targetPct = Math.max(4, Math.min(100, Number(percentage) || 0));
+  const targetPct = Math.max(0, Math.min(100, Number(percentage) || 0));
   const animatedPct = useSmoothNumber(targetPct, 2200);
 
-  // Determine numeric value to count up smoothly
   const parsedNum =
     numericValue !== undefined
       ? Number(numericValue)
@@ -57,87 +39,46 @@ const StatCard = ({
         : parseFloat(String(value).replace(/[^0-9.-]/g, '')) || 0;
   const isPercentDisplay = String(value).trim().endsWith('%') || numericValue !== undefined;
   const animatedNum = useSmoothNumber(parsedNum, 2200);
-
   const downArrow = isDown !== undefined ? isDown : t.isDown;
-
-  // Arc geometry: starts at bottom-center of the card and sweeps to the right edge
-  const cx = 178;
-  const cy = 136;
-  const r = 104;
-  const startAngle = 182;
-  const maxSweep = 114; // 182deg -> 296deg
-  const trackEndAngle = 304;
-  const activeEndAngle = startAngle + (animatedPct / 100) * maxSweep;
-
-  const trackPath = describeArc(cx, cy, r, startAngle, trackEndAngle);
-  const activePath = describeArc(cx, cy, r, startAngle, activeEndAngle);
-  const dot = polarToCartesian(cx, cy, r, activeEndAngle);
-
-  const formattedDisplay = isPercentDisplay
-    ? `${Math.round(animatedNum)}${suffix}`
-    : value;
+  const formattedDisplay = isPercentDisplay ? `${Math.round(animatedNum)}${suffix}` : value;
 
   return (
-    <div className="bg-[#F2F4F7] rounded-[20px] p-5 border border-white/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] relative overflow-hidden min-h-[174px] flex flex-col justify-between">
-      {/* Header row */}
-      <div className="flex items-start justify-between gap-3 relative z-10">
-        <h4 className="text-[15px] font-medium text-[#1A1D21] tracking-tight">{label}</h4>
+    <div className={`relative overflow-hidden rounded-3xl p-5 border border-card-border shadow-card min-h-[174px] flex flex-col ${t.tile}`}>
+      <span aria-hidden="true" className={`pointer-events-none absolute -right-12 -top-12 w-40 h-40 rounded-full blur-3xl ${t.glow}`} />
 
-        <button
-          type="button"
-          onClick={onAction}
-          aria-label={actionLabel || `View ${label}`}
-          className="shrink-0 w-8 h-8 rounded-[10px] bg-[#E4E7EC] hover:bg-[#D8DCE3] text-[#2C3137]
-                     flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <ArrowUpRight className="w-4 h-4" strokeWidth={1.8} />
-        </button>
+      <div className="relative flex items-start justify-between gap-3">
+        <h4 className="text-[14px] font-medium text-ink-soft tracking-tight">{label}</h4>
+        {onAction && (
+          <button
+            type="button"
+            onClick={onAction}
+            aria-label={actionLabel || `View ${label}`}
+            className="shrink-0 w-9 h-9 rounded-full bg-card/80 border border-card-border hover:bg-card text-ink flex items-center justify-center cursor-pointer"
+          >
+            <ArrowUpRight className="w-4 h-4" strokeWidth={1.9} />
+          </button>
+        )}
       </div>
 
-      {/* Bottom-left metric readout */}
-      <div className="relative z-10 mt-auto pt-6">
-        {delta && (
-          <div className="flex items-center gap-1.5 text-[11px] text-[#6B7280] font-normal mb-1">
-            <span>{delta}</span>
-            <span className={`text-[9px] leading-none ${t.triangleClass}`}>
-              {downArrow ? '▼' : '▲'}
-            </span>
-          </div>
-        )}
+      <div className="relative mt-auto pt-5">
         <div className="flex items-baseline gap-1.5">
-          <span className="text-[28px] font-normal tracking-tight tabular-nums text-[#1A1D21] leading-none">
+          <span className="text-[34px] font-semibold tracking-tight tabular-nums text-ink leading-none">
             {formattedDisplay}
           </span>
-          {unit && <span className="text-xs font-medium text-[#6B7280]">{unit}</span>}
+          {unit && <span className="text-xs font-medium text-muted">{unit}</span>}
+        </div>
+
+        {delta && (
+          <span className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary text-on-primary text-[11px] font-medium tabular-nums">
+            <span className="text-[8px] leading-none">{downArrow ? '▼' : '▲'}</span>
+            {delta}
+          </span>
+        )}
+
+        <div className="mt-3.5 h-1.5 w-full rounded-full bg-ink/8 overflow-hidden" role="presentation">
+          <div className={`h-full rounded-full ${t.bar}`} style={{ width: `${animatedPct}%` }} />
         </div>
       </div>
-
-      {/* Bottom-right sweeping arc with glowing dot */}
-      <svg
-        viewBox="0 0 230 132"
-        className="absolute bottom-0 right-0 w-[72%] h-[82%] pointer-events-none select-none"
-        preserveAspectRatio="xMaxYMax meet"
-      >
-        {/* Full grey arc track */}
-        <path
-          d={trackPath}
-          fill="none"
-          stroke={isDark ? '#252E42' : '#DCE1E8'}
-          strokeWidth="2.5"
-          strokeLinecap="round"
-        />
-        {/* Active colored arc smoothly sweeping into place */}
-        <path
-          d={activePath}
-          fill="none"
-          stroke={t.color}
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-        {/* Soft halo + solid indicator dot riding the tip of the active arc */}
-        <circle cx={dot.x} cy={dot.y} r="7" fill={t.color} fillOpacity="0.18" />
-        <circle cx={dot.x} cy={dot.y} r="3.5" fill={t.color} />
-      </svg>
     </div>
   );
 };
