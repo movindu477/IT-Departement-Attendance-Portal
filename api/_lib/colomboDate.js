@@ -97,3 +97,31 @@ export function colomboCalendar(now = new Date(), { retentionDays = 60 } = {}) {
     cutoffDateKey: toDateKey(addDays(today, -retentionDays)),
   };
 }
+
+/** { year, month, day } from a 'YYYY-MM-DD' key, or null if it is not a real date. */
+export function parseDateKey(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key));
+  if (!m) return null;
+  const [year, month, day] = m.slice(1).map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
+  return { year, month, day };
+}
+
+// Sri Lanka has used UTC+05:30 all year, with no daylight saving, since 2006
+const COLOMBO_OFFSET_MINUTES = 5 * 60 + 30;
+
+/**
+ * The instant that is `hour`:`minute` on a Colombo calendar date - e.g. the
+ * cron's 03:30 run, for a dry run of a chosen day. Checked against Intl, so a
+ * future change to Colombo's offset fails loudly instead of picking the
+ * wrong day.
+ */
+export function colomboInstant(date, hour = 0, minute = 0) {
+  const instant = new Date(
+    Date.UTC(date.year, date.month - 1, date.day, hour, minute) - COLOMBO_OFFSET_MINUTES * 60_000
+  );
+  if (toDateKey(colomboDate(instant)) !== toDateKey(date)) {
+    throw new Error(`${toDateKey(date)} ${hour}:${minute} does not map to that ${COLOMBO_TZ} date`);
+  }
+  return instant;
+}

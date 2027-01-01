@@ -34,6 +34,14 @@
 //  `testMonth=YYYY-MM` (default: last month for sheet-ready, this month for
 //  month-closing).
 //
+//  `?dryRun=true` runs the real path - Firestore reads, Auth recipients via
+//  _lib/authUsers.js, the emails built with their attachments, the archive
+//  workbooks built - but writes nothing and sends nothing, and returns what
+//  it would have done (see _lib/dryRun.js). `dryRunDate=YYYY-MM-DD` runs it
+//  as the cron's 03:30 run on that Colombo date instead of now, e.g. the 3rd
+//  to see the sheet-ready emails. Also reports the runtime's Node version
+//  and whether firebase-admin/auth can be loaded there.
+//
 //  Server-only secrets: CRON_SECRET, FIREBASE_PROJECT_ID,
 //  FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, GMAIL_USER,
 //  GMAIL_APP_PASSWORD. PORTAL_URL (optional) overrides the production URL
@@ -45,7 +53,8 @@ import { initializeApp, cert, getApps, getApp } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { sendEmail as gmailSendEmail } from './_lib/sendEmail.js';
 import { restAuthUsers } from './_lib/authUsers.js';
-import { colomboCalendar } from './_lib/colomboDate.js';
+import { colomboCalendar, colomboInstant, parseDateKey } from './_lib/colomboDate.js';
+import { readOnlyFirestore, recordingSender } from './_lib/dryRun.js';
 import {
   reminderDue,
   reminderRunId,
@@ -478,6 +487,54 @@ export async function runDailyMaintenance({
   };
 }
 
+/**
+ * Whether firebase-admin/auth can be loaded in this runtime. The cron no
+ * longer needs it; this only reports it, for the dry run's diagnostics.
+ */
+async function firebaseAdminAuthLoads() {
+  try {
+    await import('firebase-admin/auth');
+    return { loads: true };
+  } catch (err) {
+    return { loads: false, error: [err.code, err.message].filter(Boolean).join(': ') };
+  }
+}
+
+/**
+ * The real daily run with every write recorded instead of executed and every
+ * email kept instead of sent. Returns what it would have done.
+ */
+export async function runDryRun({ db, auth, now, forceArchiveMonth = null, portalUrl }) {
+  const { db: readOnlyDb, writes } = readOnlyFirestore(db);
+  const { sendEmail, outbox } = recordingSender();
+
+  const summary = await runDailyMaintenance({
+    db: readOnlyDb,
+    now,
+    forceArchiveMonth,
+    auth,
+    sendEmail,
+    portalUrl,
+  });
+
+  const { sent, ...emailRest } = summary.emails || {};
+  return {
+    dryRun: true,
+    note: 'Nothing was written and no email was sent.',
+    simulatedAt: now.toISOString(),
+    dateKey: summary.dateKey,
+    archive: summary.archive,
+    emails: summary.emails ? { ...emailRest, wouldSend: sent } : null,
+    wouldSend: outbox,
+    wouldWrite: writes,
+    snapshot: {
+      attendanceDocs: summary.snapshot.attendanceDocs,
+      wouldPrune: summary.snapshot.pruned,
+      mismatches: summary.snapshot.mismatches,
+    },
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
@@ -494,9 +551,53 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid archiveMonth; expected YYYY-MM' });
   }
 
+  const q = req.query || {};
+  const dryRun = q.dryRun !== undefined;
+  if (dryRun && !/^(true|1)$/.test(String(q.dryRun))) {
+    return res.status(400).json({ error: 'dryRun must be true' });
+  }
+  if (q.dryRunDate !== undefined && !dryRun) {
+    return res.status(400).json({ error: 'dryRunDate is only used with dryRun=true' });
+  }
+  if (dryRun && q.testEmail !== undefined) {
+    return res.status(400).json({ error: 'dryRun cannot be combined with testEmail' });
+  }
+
+  if (dryRun) {
+    let now = new Date();
+    if (q.dryRunDate !== undefined) {
+      const date = parseDateKey(q.dryRunDate);
+      if (!date) return res.status(400).json({ error: 'Invalid dryRunDate; expected a real YYYY-MM-DD date' });
+      now = colomboInstant(date, 3, 30); // when the cron fires: 22:00 UTC the day before
+    }
+    const diagnostics = {
+      node: process.version,
+      region: process.env.VERCEL_REGION || null,
+      firebaseAdminAuth: await firebaseAdminAuthLoads(),
+    };
+    try {
+      let auth = null;
+      try {
+        auth = getAuthUsers();
+      } catch (err) {
+        diagnostics.authUsersError = err.message || String(err);
+      }
+      const result = await runDryRun({
+        db: getAdminFirestore(),
+        auth,
+        now,
+        forceArchiveMonth: rawMonth ? String(rawMonth) : null,
+        portalUrl: portalUrlFromEnv(),
+      });
+      return res.status(200).json({ ...result, diagnostics });
+    } catch (err) {
+      console.error('dry run failed:', err);
+      return res.status(500).json({ dryRun: true, error: err.message || String(err), diagnostics });
+    }
+  }
+
   // One test email and nothing else - no snapshot, archive or team sends
-  if (req.query?.testEmail !== undefined) {
-    const q = req.query;
+  if (q.testEmail !== undefined) {
     const to = String(q.testEmail);
     const kind = q.testType === undefined ? SHEET_READY : String(q.testType);
     if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)) {

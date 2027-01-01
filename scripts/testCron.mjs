@@ -8,8 +8,9 @@
 //   22:00 UTC on the 2nd                      -> the 3rd: sheet-ready email
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runDailyMaintenance } from '../api/daily-maintenance.js';
-import { colomboCalendar, daysInMonth } from '../api/_lib/colomboDate.js';
+import handler, { runDailyMaintenance, runDryRun } from '../api/daily-maintenance.js';
+import { colomboCalendar, colomboInstant, daysInMonth, parseDateKey } from '../api/_lib/colomboDate.js';
+import { readOnlyFirestore } from '../api/_lib/dryRun.js';
 
 // ---------------------------------------------------------------- fake db
 
@@ -310,4 +311,110 @@ test('colomboCalendar ignores the server zone at every hour around midnight Colo
     assert.equal(colomboCalendar(new Date('2026-12-30T18:30:00Z')).dateKey, '2026-12-31');
     assert.equal(colomboCalendar(new Date('2026-12-31T18:30:00Z')).dateKey, '2027-01-01');
   }
+});
+
+// ---------------------------------------------------------------- dry run
+
+const frozen = (db) => JSON.stringify([...db.store.entries()].sort(([a], [b]) => a.localeCompare(b)));
+
+async function dry(w, dateKey, extra = {}) {
+  return runDryRun({
+    db: w.db,
+    auth: w.auth,
+    now: colomboInstant(parseDateKey(dateKey), 3, 30),
+    portalUrl: 'https://portal.example.test',
+    ...extra,
+  });
+}
+
+test('dryRunDate maps to the real cron instant: 03:30 Colombo is 22:00 UTC the day before', () => {
+  assert.equal(colomboInstant(parseDateKey('2027-01-03'), 3, 30).getTime(), Date.parse('2027-01-02T22:00:00Z'));
+  assert.equal(parseDateKey('2027-02-29'), null);
+  assert.equal(parseDateKey('2027-1-3'), null);
+});
+
+test('dry run of the 3rd: builds the sheet-ready emails with attachments, writes and sends nothing', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  await run(w, '2027-01-01T22:00:00Z'); // the real archive run on the 2nd
+  const sentBefore = w.sent.length;
+  const before = frozen(w.db);
+
+  const out = await dry(w, '2027-01-03');
+
+  assert.equal(frozen(w.db), before, 'Firestore unchanged');
+  assert.equal(w.sent.length, sentBefore, 'nothing sent');
+  assert.equal(out.dryRun, true);
+  assert.equal(out.dateKey, '2027-01-03');
+  assert.equal(out.emails.kind, 'sheet-ready');
+  assert.equal(out.emails.error, undefined);
+  assert.equal(out.wouldSend.length, 2);
+  assert.ok(out.wouldSend.every((m) => m.attachments.length === 1 && m.attachments[0].bytes > 0));
+  assert.deepEqual(out.emails.wouldSend.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
+  const paths = out.wouldWrite.map((x) => x.path);
+  assert.ok(paths.includes('snapshots/2027-01-03'));
+  assert.ok(paths.includes('reminderLog/run_sheet-ready_2026-12_2027-01-03'));
+  assert.ok(paths.includes('reminderLog/sheet-ready_2026-12_u_amal'));
+  assert.ok(out.wouldWrite.every((x) => !('data' in x)), 'values (e.g. files) are never echoed');
+});
+
+test('dry run of the 2nd: builds the archive workbooks, writes nothing', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  const before = frozen(w.db);
+  const out = await dry(w, '2027-01-02');
+  assert.equal(frozen(w.db), before);
+  assert.equal(out.archive.month, '2026-12');
+  assert.equal(out.archive.staffArchived, STAFF.length);
+  assert.ok(out.wouldWrite.some((x) => x.op === 'batch.set' && x.path === 'archiveFiles/_team_2026-12'));
+  assert.equal(out.emails, null);
+});
+
+test('dry run of the last day: month-closing recipients, and pruning is only reported', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  w.db.seed('snapshots', '2026-10-01', { old: true }); // older than 60 days
+  const before = frozen(w.db);
+  const out = await dry(w, '2026-12-31');
+  assert.equal(frozen(w.db), before, 'old snapshot not deleted');
+  assert.deepEqual(out.snapshot.wouldPrune, ['2026-10-01']);
+  assert.equal(out.emails.kind, 'month-closing');
+  assert.equal(out.wouldSend.length, 2);
+  assert.ok(out.wouldWrite.some((x) => x.op === 'batch.delete' && x.path === 'snapshots/2026-10-01'));
+});
+
+test('a dry run reports an Auth failure instead of hiding it', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  w.auth = { async listUsers() { throw new Error('Listing Firebase Auth users failed: HTTP 403'); } };
+  const out = await dry(w, '2026-12-31');
+  assert.match(out.emails.error, /HTTP 403/);
+  assert.equal(out.wouldSend.length, 0);
+});
+
+test('the read-only Firestore refuses anything outside its read list', async () => {
+  const w = world([]);
+  w.db.runTransaction = async () => {};
+  const { db, writes } = readOnlyFirestore(w.db);
+  assert.throws(() => db.runTransaction(), /not allowed/);
+  assert.throws(() => db.collection('users').doc('u_amal').firestore, /not available/);
+  await db.collection('users').doc('u_amal').set({ name: 'X' });
+  assert.equal(w.db.get('users', 'u_amal').name, 'Amal Perera', 'set was recorded, not executed');
+  assert.deepEqual(writes, [{ op: 'set', path: 'users/u_amal', fields: ['name'] }]);
+});
+
+async function callHandler(query) {
+  process.env.CRON_SECRET = 'test-secret';
+  let status = null;
+  let body = null;
+  const res = { status(c) { status = c; return this; }, json(b) { body = b; return this; } };
+  await handler({ method: 'GET', headers: { authorization: 'Bearer test-secret' }, query }, res);
+  return { status, body };
+}
+
+test('handler rejects malformed dry-run parameters before touching Firestore', async () => {
+  assert.equal((await callHandler({ dryRun: 'yes' })).status, 400);
+  assert.equal((await callHandler({ dryRun: 'true', dryRunDate: '2027-02-30' })).status, 400);
+  assert.equal((await callHandler({ dryRunDate: '2027-01-03' })).status, 400);
+  assert.equal((await callHandler({ dryRun: 'true', testEmail: 'a@b.co' })).status, 400);
 });
