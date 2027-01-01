@@ -11,6 +11,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:cron": "node --test scripts/testCron.mjs",
     "test:rules": "npx --yes firebase-tools@13 emulators:exec --only firestore --project attendance-portal-it \"node scripts/testRules.mjs\""
   },
   "dependencies": {

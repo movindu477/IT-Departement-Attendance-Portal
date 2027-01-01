@@ -10,17 +10,23 @@
 //    3. Runs the `publicStats` vs worked-day consistency check and records
 //       it in the snapshot's `statsCheck` block.
 //
+//  "Today" is decided in one place, colomboCalendar() in _lib/colomboDate.js:
+//  the Asia/Colombo date, whatever the server's time zone. The cron fires at
+//  22:00 UTC, which is already the next day (03:30) in Colombo.
+//
 //  Additionally, when today in Asia/Colombo is the 2nd of the month (or when
 //  an authenticated manual request passes `?archiveMonth=YYYY-MM`):
 //    4. Generates last month's per-staff and team Excel workbooks using the
 //       same pure builders as the browser exports (`buildTimesheetWorkbook`
 //       and `buildTeamWorkbook`). The file goes to `archiveFiles/{id}` as
 //       base64 and its metadata to `monthlyArchives/{id}` under the same id,
-//       so listing archives never reads file bytes.
+//       so listing archives never reads file bytes. The outcome (or the
+//       error) is recorded on that night's snapshot as `archive`.
 //
 //  On the last day of the month and on the 3rd (Colombo time):
 //    5. Sends the month-end reminder emails - see api/_lib/reminders.js.
-//       A failed send is logged in the response and never stops the run.
+//       Every run, attempt and failure is recorded in reminderLog; a failed
+//       send never stops the run.
 //
 //  `?testEmail=<address>` does none of the above: it sends a single reminder
 //  to that address and returns. Optional: `testType=month-closing|sheet-ready`
@@ -35,11 +41,14 @@
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
-import { initializeApp, cert, getApps } from 'firebase-admin/app';
+import { initializeApp, cert, getApps, getApp } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { sendEmail as gmailSendEmail } from './_lib/sendEmail.js';
+import { restAuthUsers } from './_lib/authUsers.js';
+import { colomboCalendar } from './_lib/colomboDate.js';
 import {
   reminderDue,
+  reminderRunId,
   runMonthReminders,
   sendTestReminder,
   REMINDER_KINDS,
@@ -53,37 +62,6 @@ import { recordMinutes, minutesToHours } from '../src/utils/hours.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SNAPSHOT_RETENTION_DAYS = 60;
-
-const pad = (n) => String(n).padStart(2, '0');
-
-/**
- * Computes Colombo (Asia/Colombo, UTC+05:30) calendar date keys from `now`
- * without ever slicing `toISOString()`.
- */
-export function colomboParts(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Colombo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-
-  const get = (type) => Number(parts.find((p) => p.type === type).value);
-  const year = get('year');
-  const month = get('month'); // 1..12
-  const day = get('day');     // 1..31
-
-  const dateKey = `${year}-${pad(month)}-${pad(day)}`;
-  const currentMonth = `${year}-${pad(month)}`;
-
-  const prevUtc = new Date(Date.UTC(year, month - 2, 1));
-  const prevMonth = `${prevUtc.getUTCFullYear()}-${pad(prevUtc.getUTCMonth() + 1)}`;
-
-  const cutoffUtc = new Date(Date.UTC(year, month - 1, day - SNAPSHOT_RETENTION_DAYS));
-  const cutoffDateKey = `${cutoffUtc.getUTCFullYear()}-${pad(cutoffUtc.getUTCMonth() + 1)}-${pad(cutoffUtc.getUTCDate())}`;
-
-  return { year, month, day, dateKey, currentMonth, prevMonth, cutoffDateKey };
-}
 
 /**
  * Tags Firestore Timestamps/Refs so a snapshot can be expressed as plain JSON.
@@ -128,6 +106,14 @@ function getAdminFirestore() {
     });
   }
   return getFirestore();
+}
+
+/** Auth user lister for the reminders; see _lib/authUsers.js. */
+function getAuthUsers() {
+  return restAuthUsers({
+    credential: getApp().options.credential,
+    projectId: process.env.FIREBASE_PROJECT_ID,
+  });
 }
 
 /** Size of a snapshot expressed as JSON, recorded on the document as `bytes`. */
@@ -314,8 +300,8 @@ export async function runDailyMaintenance({
   sendEmail = gmailSendEmail,
   portalUrl = portalUrlFromEnv(),
 }) {
-  const parts = colomboParts(now);
-  const { day, dateKey, currentMonth, prevMonth, cutoffDateKey } = parts;
+  const today = colomboCalendar(now, { retentionDays: SNAPSHOT_RETENTION_DAYS });
+  const { day, dateKey, currentMonth, prevMonth, cutoffDateKey } = today;
   const months = [prevMonth, currentMonth];
 
   const [usersSnap, statsSnap, attSnap] = await Promise.all([
@@ -407,40 +393,72 @@ export async function runDailyMaintenance({
     await batch.commit();
   }
 
-  // Monthly Excel archive on the 2nd (Colombo time), or explicit override
+  // Monthly Excel archive on the 2nd (Colombo time), or explicit override.
+  // The outcome is recorded on tonight's snapshot either way, so a failure
+  // leaves a trace in Firestore and not only in the HTTP response.
   const archiveTarget = forceArchiveMonth || (day === 2 ? prevMonth : null);
   let archiveResult = null;
   if (archiveTarget) {
-    archiveResult = await archiveMonthSheets({
-      db,
-      targetMonth: archiveTarget,
-      staffUsers,
-      serverTimestamp,
-    });
+    try {
+      archiveResult = await archiveMonthSheets({
+        db,
+        targetMonth: archiveTarget,
+        staffUsers,
+        serverTimestamp,
+      });
+    } catch (err) {
+      await snapshots.doc(dateKey)
+        .update({ archive: { status: 'failed', month: archiveTarget, error: err.message || String(err) } })
+        .catch(() => {});
+      throw err;
+    }
+    await snapshots.doc(dateKey)
+      .update({ archive: { status: 'done', month: archiveTarget, staffArchived: archiveResult.staffArchived } })
+      .catch(() => {});
   }
 
-  // Reminder emails. Any error here is reported, not thrown: the snapshot
-  // and archive above are already saved.
-  const due = reminderDue(parts);
+  // Reminder emails. Any error here is reported and recorded in reminderLog,
+  // not thrown: the snapshot and archive above are already saved.
+  const due = reminderDue(today);
   let emails = null;
   if (due) {
+    const runRef = db.collection('reminderLog').doc(reminderRunId(due.kind, due.month, dateKey));
+    const logProblems = [];
+    const recordRun = async (fields) => {
+      try {
+        await runRef.set(fields, { merge: true });
+      } catch (err) {
+        logProblems.push(`reminderLog/${runRef.id} not written: ${err.message}`);
+      }
+    };
+
+    // Written before anything that can fail, so even a run that dies before
+    // reaching anyone leaves a record
+    await recordRun({ type: 'run', ...due, dateKey, status: 'started', startedAt: serverTimestamp() });
     try {
+      if (!auth) throw new Error('No Auth user lister was provided, so recipients cannot be listed.');
       emails = await runMonthReminders({
         db,
-        // Loaded only when an email is due, and inside this try: if
-        // firebase-admin/auth cannot load (its jwks-rsa dependency require()s
-        // the ESM-only jose, which needs Node 20.19+/22.12+), only the
-        // emails fail - the snapshot and archive above are already saved.
-        auth: auth ?? (await import('firebase-admin/auth')).getAuth(),
+        auth,
         ...due,
         portalUrl,
         sendEmail,
         workedDays: (uid) => workedByUidAndMonth[`${uid}__${due.month}`] || 0,
         serverTimestamp,
       });
+      await recordRun({
+        status: emails.failed.length ? 'finished with failures' : 'finished',
+        finishedAt: serverTimestamp(),
+        sent: emails.sent.length,
+        skipped: emails.skipped.map(({ uid, reason }) => ({ uid, reason })),
+        failed: emails.failed.map(({ uid, error }) => ({ uid, error })),
+        error: null,
+      });
     } catch (err) {
       emails = { ...due, error: err.message || String(err) };
+      await recordRun({ status: 'failed', finishedAt: serverTimestamp(), error: emails.error });
     }
+    if (logProblems.length) emails.logProblems = logProblems;
   }
 
   return {
@@ -493,7 +511,7 @@ export default async function handler(req, res) {
     if (rawMonth !== undefined) {
       return res.status(400).json({ error: 'testEmail cannot be combined with archiveMonth' });
     }
-    const { currentMonth, prevMonth } = colomboParts(new Date());
+    const { currentMonth, prevMonth } = colomboCalendar(new Date());
     const month = q.testMonth ? String(q.testMonth) : (kind === MONTH_CLOSING ? currentMonth : prevMonth);
     try {
       const result = await sendTestReminder({
@@ -514,10 +532,19 @@ export default async function handler(req, res) {
 
   try {
     const db = getAdminFirestore();
+    let auth = null;
+    try {
+      auth = getAuthUsers();
+    } catch (err) {
+      // runDailyMaintenance records the missing lister in reminderLog if an
+      // email is due; nothing else needs it
+      console.error('Auth user lister unavailable:', err);
+    }
     const summary = await runDailyMaintenance({
       db,
       now: new Date(),
       forceArchiveMonth: rawMonth ? String(rawMonth) : null,
+      auth,
     });
     return res.status(200).json(summary);
   } catch (err) {

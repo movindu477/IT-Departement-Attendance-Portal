@@ -8,10 +8,22 @@
 //                                            document for last month: their
 //                                            own sheet attached from archiveFiles
 //
-//  Recipients come from Firebase Auth (Admin SDK), never a Firestore field.
-//  Skipped: admin, disabled logins, anyone with users/{uid}.active == false,
-//  anyone with no worked days, and anyone already sent this reminder
+//  Recipients come from Firebase Auth (see authUsers.js), never a Firestore
+//  field. Skipped: admin, disabled logins, anyone with users/{uid}.active ==
+//  false, anyone with no worked days, and anyone already sent this reminder
 //  (reminderLog), so a second run on the same day sends nothing twice.
+//
+//  reminderLog records every attempt, not only successes:
+//    {kind}_{month}_{uid}         one per person: status 'sending' is written
+//                                 BEFORE the email goes out, then 'sent' or
+//                                 'failed' (with the error). 'failed' is
+//                                 retried on the next run; 'sending' means a
+//                                 run stopped mid-send, so it is not resent
+//                                 automatically (it may have arrived).
+//    run_{kind}_{month}_{dateKey} one per cron run that had a reminder due:
+//                                 'started', then 'finished' or 'failed' with
+//                                 the error - written even when the run fails
+//                                 before reaching anyone.
 //
 //  Only ever attaches the recipient's OWN sheet - see sheetAttachment().
 //  The team sheet holds everyone's pay and is never attached to anything.
@@ -27,13 +39,21 @@ export const REMINDER_KINDS = [MONTH_CLOSING, SHEET_READY];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
-/** Which reminder, if any, is due on a Colombo calendar day. */
-export function reminderDue({ year, month, day, currentMonth, prevMonth }) {
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  if (day === lastDay) return { kind: MONTH_CLOSING, month: currentMonth };
+/**
+ * Which reminder, if any, is due, given the cron's colomboCalendar() for
+ * today (see colomboDate.js - the only place "today" is decided).
+ */
+export function reminderDue({ day, isLastDayOfMonth, currentMonth, prevMonth }) {
+  if (isLastDayOfMonth) return { kind: MONTH_CLOSING, month: currentMonth };
   if (day === 3) return { kind: SHEET_READY, month: prevMonth };
   return null;
 }
+
+/** reminderLog id of one cron run's record for a reminder kind and month. */
+export const reminderRunId = (kind, month, dateKey) => `run_${kind}_${month}_${dateKey}`;
+
+/** reminderLog id of one person's entry for a reminder kind and month. */
+export const reminderEntryId = (kind, month, uid) => `${kind}_${month}_${uid}`;
 
 const monthLabel = (month) => {
   const [y, m] = month.split('-').map(Number);
@@ -171,25 +191,72 @@ export async function runMonthReminders({
       else if (!(workedDays(user.uid) > 0)) reason = `no worked days in ${month}`;
       else if (kind === SHEET_READY && downloaded.has(user.uid)) reason = `already downloaded their ${month} sheet`;
 
-      const logRef = db.collection('reminderLog').doc(`${kind}_${month}_${user.uid}`);
-      if (!reason && (await logRef.get()).exists) reason = 'already sent';
+      const logRef = db.collection('reminderLog').doc(reminderEntryId(kind, month, user.uid));
+      let previous = null;
+      if (!reason) {
+        const snap = await logRef.get();
+        previous = snap.exists ? snap.data() : null;
+        // Entries from before attempts were logged have sentAt and no status
+        if (previous?.status === 'sent' || (previous && !previous.status && previous.sentAt)) {
+          reason = 'already sent';
+        } else if (previous?.status === 'sending') {
+          reason = 'an earlier attempt stopped mid-send and may have arrived; not resent automatically';
+        }
+      }
       if (reason) {
         result.skipped.push({ ...entry, reason });
         continue;
       }
 
-      const { attachment, note } = kind === SHEET_READY
-        ? await sheetAttachment(db, user.uid, month, name)
-        : { attachment: null, note: null };
-      const email = buildReminderEmail({ kind, month, firstName: firstNameOf(name), portalUrl, attached: !!attachment });
-      const { messageId } = await sendEmail({ to: user.email, ...email, attachments: attachment ? [attachment] : [] });
-
-      const sent = { ...entry, attachment: attachment?.filename ?? null, messageId };
-      if (note) sent.note = `${note}; sent without the attachment`;
+      // Recorded before sending: if this write fails, nothing is sent, so a
+      // send can never happen without a trace
       try {
-        await logRef.set({ uid: user.uid, kind, month, to: user.email, attachment: sent.attachment, sentAt: serverTimestamp() });
+        await logRef.set({
+          uid: user.uid,
+          kind,
+          month,
+          to: user.email,
+          status: 'sending',
+          attempts: (Number(previous?.attempts) || 0) + 1,
+          lastAttemptAt: serverTimestamp(),
+          error: null,
+        }, { merge: true });
       } catch (err) {
-        sent.note = [sent.note, `sent, but not recorded in reminderLog: ${err.message}`].filter(Boolean).join('; ');
+        throw new Error(`could not record the attempt in reminderLog, so it was not sent: ${err.message}`);
+      }
+
+      let sent;
+      try {
+        const { attachment, note } = kind === SHEET_READY
+          ? await sheetAttachment(db, user.uid, month, name)
+          : { attachment: null, note: null };
+        const email = buildReminderEmail({ kind, month, firstName: firstNameOf(name), portalUrl, attached: !!attachment });
+        const { messageId } = await sendEmail({ to: user.email, ...email, attachments: attachment ? [attachment] : [] });
+        sent = { ...entry, attachment: attachment?.filename ?? null, messageId };
+        if (note) sent.note = `${note}; sent without the attachment`;
+      } catch (err) {
+        const error = err.message || String(err);
+        try {
+          await logRef.set({ status: 'failed', error, failedAt: serverTimestamp() }, { merge: true });
+        } catch (logErr) {
+          result.failed.push({ ...entry, error, note: `failure not recorded in reminderLog: ${logErr.message}` });
+          continue;
+        }
+        result.failed.push({ ...entry, error });
+        continue;
+      }
+
+      try {
+        await logRef.set({
+          status: 'sent',
+          sentAt: serverTimestamp(),
+          attachment: sent.attachment,
+          messageId: sent.messageId ?? null,
+          error: null,
+        }, { merge: true });
+      } catch (err) {
+        // Left at 'sending', so a later run will not send it twice
+        sent.note = [sent.note, `sent, but not marked sent in reminderLog: ${err.message}`].filter(Boolean).join('; ');
       }
       result.sent.push(sent);
     } catch (err) {

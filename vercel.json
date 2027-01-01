@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/daily-maintenance.js": {
+      "maxDuration": 60
+    }
+  },
   "crons": [
     {
       "path": "/api/daily-maintenance",
@@ -6,6 +11,9 @@
     }
   ],
   "rewrites": [
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
   ]
 }
