@@ -8,7 +8,8 @@
 //   22:00 UTC on the 2nd                      -> the 3rd: sheet-ready email
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import handler, { runDailyMaintenance, runDryRun } from '../api/daily-maintenance.js';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import handler, { deps, runDailyMaintenance, runDryRun } from '../api/daily-maintenance.js';
 import { colomboCalendar, colomboInstant, daysInMonth, parseDateKey } from '../api/_lib/colomboDate.js';
 import { readOnlyFirestore } from '../api/_lib/dryRun.js';
 
@@ -417,4 +418,127 @@ test('handler rejects malformed dry-run parameters before touching Firestore', a
   assert.equal((await callHandler({ dryRun: 'true', dryRunDate: '2027-02-30' })).status, 400);
   assert.equal((await callHandler({ dryRunDate: '2027-01-03' })).status, 400);
   assert.equal((await callHandler({ dryRun: 'true', testEmail: 'a@b.co' })).status, 400);
+});
+
+// ------------------------------------------- the real handler, end to end
+//
+// Everything above injects a ready-made `auth` into runDailyMaintenance, so
+// none of it runs the handler's own setup: reading the FIREBASE_* env vars,
+// building the Auth lister, minting the OAuth token, calling the REST API.
+// That is exactly where production broke ("The default Firebase app does not
+// exist"). These tests call the exported handler the way Vercel does, with
+// only environment variables, and stub at the network edge instead: a fake
+// Google that verifies the signed JWT before issuing a token. Nothing here is
+// initialised beforehand - no firebase-admin app exists in this process.
+
+const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const TEST_ENV = {
+  FIREBASE_PROJECT_ID: 'demo-project',
+  FIREBASE_CLIENT_EMAIL: 'cron@demo-project.iam.gserviceaccount.com',
+  // Escaped "\n", as Vercel stores it
+  FIREBASE_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).replace(/\n/g, '\\n'),
+  CRON_SECRET: 'test-secret',
+  PORTAL_URL: 'https://portal.example.test',
+};
+
+function fakeGoogle(w, { tokenStatus = 200 } = {}) {
+  const calls = [];
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchImpl = async (input, init = {}) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const form = new URLSearchParams(String(init.body));
+      assert.equal(init.method, 'POST');
+      assert.equal(form.get('grant_type'), 'urn:ietf:params:oauth:grant-type:jwt-bearer');
+      const [h, c, sig] = form.get('assertion').split('.');
+      assert.ok(verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(sig, 'base64url')), 'JWT signed with the env key');
+      const claims = JSON.parse(Buffer.from(c, 'base64url').toString());
+      assert.equal(claims.iss, TEST_ENV.FIREBASE_CLIENT_EMAIL);
+      assert.equal(claims.aud, 'https://oauth2.googleapis.com/token');
+      assert.match(claims.scope, /identitytoolkit|cloud-platform/);
+      assert.ok(claims.exp > claims.iat);
+      if (tokenStatus !== 200) return json(tokenStatus, { error: 'invalid_grant', error_description: 'Invalid JWT Signature.' });
+      return json(200, { access_token: 'tok-1', expires_in: 3599, token_type: 'Bearer' });
+    }
+    if (url.startsWith(`https://identitytoolkit.googleapis.com/v1/projects/${TEST_ENV.FIREBASE_PROJECT_ID}/accounts:batchGet`)) {
+      if (init.headers?.Authorization !== 'Bearer tok-1') return json(401, { error: { message: 'UNAUTHENTICATED' } });
+      const { users } = await w.auth.listUsers();
+      return json(200, {
+        users: users.map((u) => ({
+          localId: u.uid,
+          email: u.email,
+          disabled: u.disabled,
+          ...(u.customClaims?.admin ? { customAttributes: JSON.stringify(u.customClaims) } : {}),
+        })),
+      });
+    }
+    throw new Error(`unexpected network call in a test: ${url}`);
+  };
+  return { fetchImpl, calls };
+}
+
+async function viaHandler(w, query, { at = '2026-12-30T22:00:00Z', env = {}, google = {} } = {}) {
+  const saved = { ...deps };
+  const savedEnv = { ...process.env };
+  const g = fakeGoogle(w, google);
+  Object.assign(process.env, TEST_ENV, env);
+  for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k];
+  Object.assign(deps, {
+    firestore: () => w.db,
+    fetch: g.fetchImpl,
+    sendEmail: w.sendEmail,
+    now: () => new Date(at),
+  });
+  try {
+    let status = null;
+    let body = null;
+    const res = { status(c) { status = c; return this; }, json(b) { body = b; return this; } };
+    await handler({ method: 'GET', headers: { authorization: `Bearer ${TEST_ENV.CRON_SECRET}` }, query }, res);
+    return { status, body, calls: g.calls };
+  } finally {
+    Object.assign(deps, saved);
+    process.env = savedEnv;
+  }
+}
+
+test('handler dryRun=true&dryRunDate=2026-12-31: real recipients via minted token, nothing written or sent', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  const before = frozen(w.db);
+  const { status, body, calls } = await viaHandler(w, { dryRun: 'true', dryRunDate: '2026-12-31' });
+  assert.equal(status, 200);
+  assert.equal(body.dryRun, true);
+  assert.equal(body.emails.error, undefined, `emails.error: ${body.emails.error}`);
+  assert.deepEqual(body.wouldSend.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
+  assert.equal(frozen(w.db), before, 'Firestore unchanged');
+  assert.equal(w.sent.length, 0, 'nothing sent');
+  assert.ok(calls.includes('https://oauth2.googleapis.com/token'), 'token minted from the env credentials');
+});
+
+test('handler cron run at 22:00 UTC on 30 Dec: sends the month-closing emails and logs them', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  const { status, body } = await viaHandler(w, {});
+  assert.equal(status, 200);
+  assert.equal(body.emails.error, undefined, `emails.error: ${body.emails?.error}`);
+  assert.equal(w.sent.length, 2);
+  for (const x of STAFF) assert.equal(w.db.get('reminderLog', `month-closing_2026-12_${x.uid}`)?.status, 'sent');
+});
+
+test('handler with a missing credential reports which variable, and logs the failed run', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  const { body } = await viaHandler(w, {}, { env: { FIREBASE_PRIVATE_KEY: undefined } });
+  assert.match(body.emails.error, /FIREBASE_PRIVATE_KEY/);
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.db.get('reminderLog', 'run_month-closing_2026-12_2026-12-31')?.status, 'failed');
+});
+
+test('handler surfaces a rejected token request instead of a generic failure', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2026-12']);
+  const { body } = await viaHandler(w, { dryRun: 'true', dryRunDate: '2026-12-31' }, { google: { tokenStatus: 400 } });
+  assert.match(body.emails.error, /OAuth token failed: HTTP 400.*invalid_grant/);
+  assert.deepEqual(body.wouldSend, []);
 });

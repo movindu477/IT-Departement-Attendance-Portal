@@ -49,10 +49,10 @@
 // -----------------------------------------------------------------
 
 import ExcelJS from 'exceljs';
-import { initializeApp, cert, getApps, getApp } from 'firebase-admin/app';
+import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { sendEmail as gmailSendEmail } from './_lib/sendEmail.js';
-import { restAuthUsers } from './_lib/authUsers.js';
+import { restAuthUsers, serviceAccountFromEnv } from './_lib/authUsers.js';
 import { colomboCalendar, colomboInstant, parseDateKey } from './_lib/colomboDate.js';
 import { readOnlyFirestore, recordingSender } from './_lib/dryRun.js';
 import {
@@ -105,24 +105,32 @@ function portalUrlFromEnv() {
 }
 
 function getAdminFirestore() {
-  if (!getApps().length) {
-    initializeApp({
-      credential: cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-      }),
-    });
-  }
+  if (!getApps().length) initializeApp({ credential: cert(serviceAccountFromEnv()) });
   return getFirestore();
 }
 
-/** Auth user lister for the reminders; see _lib/authUsers.js. */
+/**
+ * What the handler talks to. Tests replace these to run the real handler -
+ * its own setup included - without a network or production data.
+ */
+export const deps = {
+  firestore: getAdminFirestore,
+  fetch: (...args) => globalThis.fetch(...args),
+  sendEmail: gmailSendEmail,
+  now: () => new Date(),
+};
+
+/**
+ * Auth user lister for the reminders (see _lib/authUsers.js). Needs nothing
+ * initialised first. If it cannot be built, the returned lister throws that
+ * error, so it is reported and logged with its real cause.
+ */
 function getAuthUsers() {
-  return restAuthUsers({
-    credential: getApp().options.credential,
-    projectId: process.env.FIREBASE_PROJECT_ID,
-  });
+  try {
+    return restAuthUsers({ ...serviceAccountFromEnv(), fetchImpl: deps.fetch });
+  } catch (err) {
+    return { listUsers: async () => { throw err; } };
+  }
 }
 
 /** Size of a snapshot expressed as JSON, recorded on the document as `bytes`. */
@@ -564,7 +572,7 @@ export default async function handler(req, res) {
   }
 
   if (dryRun) {
-    let now = new Date();
+    let now = deps.now();
     if (q.dryRunDate !== undefined) {
       const date = parseDateKey(q.dryRunDate);
       if (!date) return res.status(400).json({ error: 'Invalid dryRunDate; expected a real YYYY-MM-DD date' });
@@ -576,15 +584,9 @@ export default async function handler(req, res) {
       firebaseAdminAuth: await firebaseAdminAuthLoads(),
     };
     try {
-      let auth = null;
-      try {
-        auth = getAuthUsers();
-      } catch (err) {
-        diagnostics.authUsersError = err.message || String(err);
-      }
       const result = await runDryRun({
-        db: getAdminFirestore(),
-        auth,
+        db: deps.firestore(),
+        auth: getAuthUsers(),
         now,
         forceArchiveMonth: rawMonth ? String(rawMonth) : null,
         portalUrl: portalUrlFromEnv(),
@@ -612,17 +614,17 @@ export default async function handler(req, res) {
     if (rawMonth !== undefined) {
       return res.status(400).json({ error: 'testEmail cannot be combined with archiveMonth' });
     }
-    const { currentMonth, prevMonth } = colomboCalendar(new Date());
+    const { currentMonth, prevMonth } = colomboCalendar(deps.now());
     const month = q.testMonth ? String(q.testMonth) : (kind === MONTH_CLOSING ? currentMonth : prevMonth);
     try {
       const result = await sendTestReminder({
-        db: getAdminFirestore(),
+        db: deps.firestore(),
         to,
         kind,
         month,
         uid: q.testUser ? String(q.testUser) : null,
         portalUrl: portalUrlFromEnv(),
-        sendEmail: gmailSendEmail,
+        sendEmail: deps.sendEmail,
       });
       return res.status(200).json({ ok: true, ...result });
     } catch (err) {
@@ -632,20 +634,12 @@ export default async function handler(req, res) {
   }
 
   try {
-    const db = getAdminFirestore();
-    let auth = null;
-    try {
-      auth = getAuthUsers();
-    } catch (err) {
-      // runDailyMaintenance records the missing lister in reminderLog if an
-      // email is due; nothing else needs it
-      console.error('Auth user lister unavailable:', err);
-    }
     const summary = await runDailyMaintenance({
-      db,
-      now: new Date(),
+      db: deps.firestore(),
+      now: deps.now(),
       forceArchiveMonth: rawMonth ? String(rawMonth) : null,
-      auth,
+      auth: getAuthUsers(),
+      sendEmail: deps.sendEmail,
     });
     return res.status(200).json(summary);
   } catch (err) {
