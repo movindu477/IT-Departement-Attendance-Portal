@@ -212,7 +212,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
             No archived months yet
           </h3>
           <p className="text-[12.5px] text-muted mt-2 leading-relaxed">
-            Monthly Excel sheets are generated and stored automatically on the 2nd of each month.
+            Monthly Excel sheets are generated and stored automatically on the 1st of each month, and regenerated on the 4th if anything changed.
             December 2026 will be the first full archived month, generated on 2 January 2027.
           </p>
           <p className="text-[11.5px] text-muted mt-3 pt-3 border-t border-line">
@@ -266,7 +266,7 @@ const ArchivesPanel = ({ isAdmin = false, currentUser, staffByUid = {} }) => {
                     Team Payment Sheets
                   </h3>
                   <p className="text-[11.5px] text-muted mt-0.5">
-                    Frozen org-wide Excel workbooks captured on the 2nd of each month.
+                    Frozen org-wide Excel workbooks captured on the 1st of each month.
                   </p>
                 </div>
               </div>

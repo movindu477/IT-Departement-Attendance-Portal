@@ -4,14 +4,23 @@
 //
 // 22:00 UTC is 03:30 the NEXT day in Colombo, so:
 //   22:00 UTC on the day before the last day  -> month-closing email
-//   22:00 UTC on the 1st                      -> the 2nd: last month's archive
-//   22:00 UTC on the 2nd                      -> the 3rd: sheet-ready email
+//   22:00 UTC on the last day                 -> the 1st: last month's archive,
+//                                                staff sheet emails, admin notice
+//   22:00 UTC on the 3rd                      -> the 4th: re-archive if changed
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import handler, { deps, runDailyMaintenance, runDryRun } from '../api/daily-maintenance.js';
-import { colomboCalendar, colomboInstant, daysInMonth, parseDateKey } from '../api/_lib/colomboDate.js';
-import { readOnlyFirestore } from '../api/_lib/dryRun.js';
+
+// The modules under test are loaded only AFTER the process zone is pinned to
+// somewhere that is not Colombo. Anything they capture at load time (e.g. a
+// formatter built without an explicit zone) then gets a wrong zone and fails
+// the tests - even on a laptop that is itself set to Asia/Colombo.
+process.env.TZ = 'America/Los_Angeles';
+assert.notEqual(Intl.DateTimeFormat().resolvedOptions().timeZone, 'Asia/Colombo');
+const { default: handler, deps, runDailyMaintenance, runDryRun } = await import('../api/daily-maintenance.js');
+const { colomboCalendar, colomboInstant, daysInMonth, parseDateKey } = await import('../api/_lib/colomboDate.js');
+const { readOnlyFirestore } = await import('../api/_lib/dryRun.js');
+const { sendChecked, remindersDue } = await import('../api/_lib/reminders.js');
 
 // ---------------------------------------------------------------- fake db
 
@@ -133,11 +142,13 @@ function world(months) {
   return { db, auth, sent, sendEmail };
 }
 
-const monthOf = (iso) => iso.slice(0, 7); // only used on literal test inputs
-const prevMonthKey = (key) => {
-  const [y, m] = key.split('-').map(Number);
-  return m === 1 ? `${y - 1}-12` : `${y}-${pad(m - 1)}`;
-};
+/** The email run of one kind from a cron result (emails is a list, in send order). */
+const em = (out, kind = 'month-closing') => out.emails.find((e) => e.kind === kind);
+const kinds = (out) => out.emails.map((e) => e.kind);
+/** Only the archive collections, to prove an unchanged 4th rewrites nothing. */
+const archiveState = (db) => JSON.stringify([...db.store.entries()]
+  .filter(([k]) => k.startsWith('monthlyArchives/') || k.startsWith('archiveFiles/'))
+  .sort(([a], [b]) => a.localeCompare(b)));
 
 async function run(w, iso) {
   return runDailyMaintenance({
@@ -175,12 +186,13 @@ for (const zone of SERVER_ZONES) {
       const [y, m] = month.split('-').map(Number);
 
       assert.equal(out.dateKey, `${month}-${daysInMonth(y, m)}`);
-      assert.equal(out.emails?.kind, 'month-closing');
-      assert.equal(out.emails.month, month);
-      assert.equal(out.emails.error, undefined);
-      assert.deepEqual(out.emails.sent.map((s) => s.to).sort(), STAFF.map((s) => s.email).sort());
+      assert.deepEqual(kinds(out), ['month-closing']);
+      assert.equal(em(out).month, month);
+      assert.equal(em(out).error, undefined);
+      assert.deepEqual(em(out).sent.map((s) => s.to).sort(), STAFF.map((s) => s.email).sort());
       assert.equal(w.sent.length, 2, 'one email per staff member, none to the admin');
       assert.ok(w.sent.every((e) => e.subject.includes('closes today')));
+      assert.ok(w.sent.every((e) => e.text.includes('on the 1st')), 'copy names the new archive day');
 
       // Logged: one entry per person marked sent, and the run itself
       for (const s of STAFF) {
@@ -196,54 +208,246 @@ for (const zone of SERVER_ZONES) {
   }
 }
 
-test('22:00 UTC ON the last day is already the 1st in Colombo: no month-closing email', async () => {
-  process.env.TZ = 'UTC';
-  const w = world(['2026-12', '2027-01']);
-  const out = await run(w, '2026-12-31T22:00:00Z');
-  assert.equal(out.dateKey, '2027-01-01');
-  assert.equal(out.emails, null);
-  assert.equal(w.sent.length, 0);
-});
-
-// 22:00 UTC on the 1st = 03:30 on the 2nd in Colombo
-const ARCHIVE_RUNS = ['2027-01-01T22:00:00Z', '2027-02-01T22:00:00Z', '2027-03-01T22:00:00Z', '2028-03-01T22:00:00Z'];
+// ---------------------------------------------------------------- the 1st
+//
+// 22:00 UTC on the LAST day = 03:30 on the 1st in Colombo. Covers a 31-day
+// December (year change), a 31-day January, a non-leap February, a leap
+// February and a 30-day April.
+const FIRST_RUNS = [
+  { at: '2026-12-31T22:00:00Z', dateKey: '2027-01-01', month: '2026-12', monthName: 'December 2026' },
+  { at: '2027-01-31T22:00:00Z', dateKey: '2027-02-01', month: '2027-01', monthName: 'January 2027' },
+  { at: '2027-02-28T22:00:00Z', dateKey: '2027-03-01', month: '2027-02', monthName: 'February 2027' },
+  { at: '2028-02-29T22:00:00Z', dateKey: '2028-03-01', month: '2028-02', monthName: 'February 2028' },
+  { at: '2027-04-30T22:00:00Z', dateKey: '2027-05-01', month: '2027-04', monthName: 'April 2027' },
+];
 
 for (const zone of SERVER_ZONES) {
-  for (const at of ARCHIVE_RUNS) {
-    const target = prevMonthKey(monthOf(at));
-    test(`[TZ=${zone}] ${at} is the 2nd in Colombo: ${target} archive is generated`, async () => {
+  for (const { at, dateKey, month, monthName } of FIRST_RUNS) {
+    test(`[TZ=${zone}] ${at} is the 1st in Colombo: ${month} archived, own sheets emailed, admin told`, async () => {
       process.env.TZ = zone;
-      const w = world([target]);
+      const w = world([month]);
       const out = await run(w, at);
 
-      assert.equal(out.dateKey, `${monthOf(at)}-02`);
-      assert.equal(out.archive?.month, target);
+      assert.equal(out.dateKey, dateKey);
+
+      // Archive: every staff sheet and the team sheet, fingerprinted and logged
+      assert.equal(out.archive?.month, month);
+      assert.equal(out.archive.mode, 'initial');
+      assert.equal(out.archive.outcome, 'archived');
       assert.equal(out.archive.staffArchived, STAFF.length);
       for (const s of STAFF) {
-        assert.equal(w.db.get('monthlyArchives', `${s.uid}_${target}`)?.month, target);
-        assert.equal(w.db.get('archiveFiles', `${s.uid}_${target}`)?.userId, s.uid);
+        const meta = w.db.get('monthlyArchives', `${s.uid}_${month}`);
+        assert.equal(meta?.month, month);
+        assert.equal(meta.revision, 1);
+        assert.match(meta.sourceHash, /^[0-9a-f]{64}$/);
+        assert.equal(w.db.get('archiveFiles', `${s.uid}_${month}`)?.userId, s.uid);
       }
-      assert.equal(w.db.get('monthlyArchives', `_team_${target}`)?.staffCount, STAFF.length);
-      assert.equal(w.db.get('snapshots', out.dateKey)?.archive?.status, 'done');
-      assert.equal(out.emails, null, 'no email on the 2nd');
+      assert.equal(w.db.get('monthlyArchives', `_team_${month}`)?.staffCount, STAFF.length);
+      assert.equal(w.db.get('snapshots', dateKey)?.archive?.status, 'archived');
+      assert.equal(w.db.get('archiveLog', `${month}_${dateKey}_initial`)?.outcome, 'archived');
+
+      // Emails, in order: staff sheets, then the admin notice. No month-closing.
+      assert.deepEqual(kinds(out), ['sheet-ready', 'team-sheet-ready']);
+      const staffRun = em(out, 'sheet-ready');
+      assert.equal(staffRun.month, month);
+      assert.equal(staffRun.error, undefined);
+      const staffMail = w.sent.filter((e) => e.to !== 'admin@example.test');
+      assert.deepEqual(staffMail.map((e) => e.to).sort(), STAFF.map((s) => s.email).sort());
+      for (const e of staffMail) {
+        const who = STAFF.find((s) => s.email === e.to);
+        assert.equal(e.subject, `Your ${monthName} timesheet`);
+        assert.equal(e.attachments.length, 1, 'their own sheet attached');
+        assert.equal(e.attachments[0].filename, `${who.name.replace(' ', '_')}_${monthName.replace(' ', '_')}_Timesheet.xlsx`);
+        assert.ok(e.attachments[0].content.length > 0);
+        assert.ok(e.text.includes('https://portal.example.test/archives'));
+      }
+
+      const adminRun = em(out, 'team-sheet-ready');
+      assert.equal(adminRun.month, month);
+      assert.deepEqual(adminRun.sent.map((x) => x.to), ['admin@example.test']);
+      const adminMail = w.sent.filter((e) => e.to === 'admin@example.test');
+      assert.equal(adminMail.length, 1, 'the admin gets only the team notice');
+      assert.equal(adminMail[0].subject, `The ${monthName} team sheet is ready`);
+      assert.deepEqual(adminMail[0].attachments, [], 'the team sheet is never attached');
+      assert.ok(adminMail[0].text.includes('https://portal.example.test/admin/archives'));
+
+      for (const s of STAFF) assert.equal(w.db.get('reminderLog', `sheet-ready_${month}_${s.uid}`)?.status, 'sent');
+      assert.equal(w.db.get('reminderLog', `team-sheet-ready_${month}_u_admin`)?.status, 'sent');
+      assert.equal(w.db.get('reminderLog', `run_sheet-ready_${month}_${dateKey}`)?.status, 'finished');
+      assert.equal(w.db.get('reminderLog', `run_team-sheet-ready_${month}_${dateKey}`)?.status, 'finished');
     });
   }
 }
 
-test('22:00 UTC on the 2nd is the 3rd in Colombo: sheet-ready email with the own sheet attached', async () => {
+test('the 1st: staff recipient rules - admin, inactive, disabled and no-worked-days are skipped', async () => {
   process.env.TZ = 'UTC';
-  const w = world(['2026-12']);
-  await run(w, '2027-01-01T22:00:00Z'); // archive first, as in production
-  const out = await run(w, '2027-01-02T22:00:00Z');
-  assert.equal(out.dateKey, '2027-01-03');
-  assert.equal(out.emails?.kind, 'sheet-ready');
-  assert.equal(out.emails.month, '2026-12');
-  assert.equal(w.sent.length, 2);
-  for (const e of w.sent) {
-    assert.equal(e.attachments.length, 1);
-    assert.match(e.attachments[0].filename, /_December_2026_Timesheet\.xlsx$/);
+  const w = world(['2027-01']);
+  // u_idle worked no day; u_gone is inactive; u_off has a disabled login;
+  // u_self set role 'admin' on their own profile but has no admin claim
+  for (const uid of ['u_idle', 'u_gone', 'u_off', 'u_self']) {
+    w.db.seed('users', uid, { name: uid, role: uid === 'u_self' ? 'admin' : 'staff', ...(uid === 'u_gone' ? { active: false } : {}) });
   }
-  assert.equal(out.archive, null);
+  for (const uid of ['u_gone', 'u_off', 'u_self']) {
+    w.db.seed('attendance', `${uid}_2027-01-05`, { userId: uid, date: '2027-01-05', status: 'Present', checkIn: '09:00', checkOut: '17:00', minutes: 480 });
+  }
+  const base = w.auth;
+  w.auth = {
+    async listUsers() {
+      const { users } = await base.listUsers();
+      return {
+        users: [...users,
+          { uid: 'u_idle', email: 'idle@example.test', disabled: false, customClaims: {} },
+          { uid: 'u_gone', email: 'gone@example.test', disabled: false, customClaims: {} },
+          { uid: 'u_off', email: 'off@example.test', disabled: true, customClaims: {} },
+          { uid: 'u_self', email: 'self@example.test', disabled: false, customClaims: {} }],
+      };
+    },
+  };
+  const out = await run(w, '2027-01-31T22:00:00Z');
+  const staffRun = em(out, 'sheet-ready');
+  assert.deepEqual(staffRun.sent.map((x) => x.uid).sort(), ['u_amal', 'u_bina']);
+  const reason = (r, uid) => r.skipped.find((x) => x.uid === uid)?.reason;
+  assert.equal(reason(staffRun, 'u_admin'), 'admin');
+  assert.equal(reason(staffRun, 'u_self'), 'admin');
+  assert.equal(reason(staffRun, 'u_gone'), 'inactive');
+  assert.equal(reason(staffRun, 'u_off'), 'login disabled');
+  assert.equal(reason(staffRun, 'u_idle'), 'no worked days in 2027-01');
+  // The admin notice goes only to the Auth admin claim, never a self-set role
+  const adminRun = em(out, 'team-sheet-ready');
+  assert.deepEqual(adminRun.sent.map((x) => x.uid), ['u_admin']);
+  assert.equal(reason(adminRun, 'u_self'), 'not an admin');
+});
+
+test('the team-sheet email refuses any attachment, whoever builds it', async () => {
+  const sent = [];
+  const send = async (m) => { sent.push(m); return { messageId: 'x' }; };
+  await assert.rejects(
+    sendChecked(send, 'team-sheet-ready', { to: 'a@example.test', attachments: [{ filename: 'team.xlsx' }] }),
+    /everyone's pay/,
+  );
+  assert.equal(sent.length, 0);
+});
+
+test('if the archive on the 1st fails, no "your sheet is ready" email goes out', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2027-01']);
+  w.db.store.delete('settings/payroll'); // builder refuses: no sheet is better than wrong pay
+  await assert.rejects(run(w, '2027-01-31T22:00:00Z'));
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.db.get('snapshots', '2027-02-01')?.archive?.status, 'failed');
+  assert.equal(w.db.get('archiveLog', '2027-01_2027-02-01_initial')?.outcome, 'failed');
+});
+
+// ---------------------------------------------------------------- the 4th
+//
+// 22:00 UTC on the 3rd = 03:30 on the 4th in Colombo.
+const FOURTH_RUNS = [
+  { first: '2026-12-31T22:00:00Z', at: '2027-01-03T22:00:00Z', dateKey: '2027-01-04', month: '2026-12', missing: '2026-12-31' },
+  { first: '2027-02-28T22:00:00Z', at: '2027-03-03T22:00:00Z', dateKey: '2027-03-04', month: '2027-02', missing: '2027-02-28' },
+  { first: '2028-02-29T22:00:00Z', at: '2028-03-03T22:00:00Z', dateKey: '2028-03-04', month: '2028-02', missing: '2028-02-29' },
+  { first: '2027-04-30T22:00:00Z', at: '2027-05-03T22:00:00Z', dateKey: '2027-05-04', month: '2027-04', missing: '2027-04-30' },
+];
+
+for (const zone of SERVER_ZONES) {
+  for (const { first, at, dateKey, month, missing } of FOURTH_RUNS) {
+    test(`[TZ=${zone}] ${at} is the 4th in Colombo: ${month} unchanged -> nothing rewritten`, async () => {
+      process.env.TZ = zone;
+      const w = world([month]);
+      await run(w, first);
+      const sentOnFirst = w.sent.length;
+      const before = archiveState(w.db);
+
+      const out = await run(w, at);
+      assert.equal(out.dateKey, dateKey);
+      assert.equal(out.archive?.mode, 'recheck');
+      assert.equal(out.archive.outcome, 'unchanged');
+      assert.equal(out.archive.staffArchived, 0);
+      assert.equal(archiveState(w.db), before, 'no sheet rewritten');
+      assert.equal(w.db.get('archiveLog', `${month}_${dateKey}_recheck`)?.outcome, 'unchanged');
+      assert.equal(w.db.get('snapshots', dateKey)?.archive?.status, 'unchanged');
+      assert.deepEqual(out.emails, [], 'no email on the 4th');
+      assert.equal(w.sent.length, sentOnFirst);
+    });
+
+    test(`[TZ=${zone}] ${at} is the 4th in Colombo: a filled-in ${missing} re-archives that sheet and the team sheet`, async () => {
+      process.env.TZ = zone;
+      const w = world([month]);
+      await run(w, first);
+      const amalBefore = JSON.stringify([w.db.get('archiveFiles', `u_amal_${month}`), w.db.get('monthlyArchives', `u_amal_${month}`)]);
+      const binaHash = w.db.get('monthlyArchives', `u_bina_${month}`).sourceHash;
+
+      // Bina fills in the month's last day (the 29th in a leap February)
+      w.db.seed('attendance', `u_bina_${missing}`, {
+        userId: 'u_bina', date: missing, status: 'Present', checkIn: '09:00', checkOut: '13:00', minutes: 240,
+      });
+      const out = await run(w, at);
+
+      assert.equal(out.dateKey, dateKey);
+      assert.equal(out.archive?.outcome, 're-archived');
+      assert.deepEqual(out.archive.changedStaff.map((c) => c.uid), ['u_bina']);
+      assert.equal(out.archive.staffArchived, 1);
+      const bina = w.db.get('monthlyArchives', `u_bina_${month}`);
+      assert.equal(bina.daysPresent, 4, 'the filled-in day is in the new sheet');
+      assert.equal(bina.revision, 2);
+      assert.equal(bina.replacedAt, 'TS');
+      assert.notEqual(bina.sourceHash, binaHash);
+      assert.equal(w.db.get('monthlyArchives', `_team_${month}`).revision, 2, 'team sheet regenerated');
+      assert.equal(JSON.stringify([w.db.get('archiveFiles', `u_amal_${month}`), w.db.get('monthlyArchives', `u_amal_${month}`)]),
+        amalBefore, "Amal's unchanged sheet is left alone");
+      const log = w.db.get('archiveLog', `${month}_${dateKey}_recheck`);
+      assert.equal(log?.outcome, 're-archived');
+      assert.deepEqual(log.changedStaff, [{ uid: 'u_bina', reason: 'attendance or pay inputs changed' }]);
+      assert.deepEqual(out.emails, []);
+      // Nothing was deleted: every attendance record is still there
+      assert.equal(w.db.docs('attendance').length, STAFF.length * 3 + 1);
+    });
+  }
+}
+
+test('the 4th re-archives a month whose sheets were never made on the 1st', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2027-01']);
+  const out = await run(w, '2027-02-03T22:00:00Z');
+  assert.equal(out.archive.outcome, 're-archived');
+  assert.deepEqual(out.archive.changedStaff.map((c) => c.reason), ['no sheet from the first run', 'no sheet from the first run']);
+  assert.equal(w.db.get('monthlyArchives', 'u_amal_2027-01').revision, 1);
+});
+
+test('an edit to a checkOut time on an existing day counts as a change', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2027-01']);
+  await run(w, '2027-01-31T22:00:00Z');
+  w.db.store.get('attendance/u_amal_2027-01-06').checkOut = '18:30';
+  const out = await run(w, '2027-02-03T22:00:00Z');
+  assert.deepEqual(out.archive.changedStaff.map((c) => c.uid), ['u_amal']);
+});
+
+// Every other Colombo day around the month boundary does neither
+const QUIET_RUNS = [
+  { at: '2027-02-01T22:00:00Z', dateKey: '2027-02-02' },
+  { at: '2027-02-02T22:00:00Z', dateKey: '2027-02-03' },
+  { at: '2027-02-04T22:00:00Z', dateKey: '2027-02-05' },
+  { at: '2028-03-01T22:00:00Z', dateKey: '2028-03-02' },
+  { at: '2027-02-27T22:00:00Z', dateKey: '2027-02-28' }, // last day: month-closing only
+];
+for (const { at, dateKey } of QUIET_RUNS) {
+  test(`${at} (${dateKey} in Colombo): no archive, and no sheet or admin email`, async () => {
+    process.env.TZ = 'UTC';
+    const w = world(['2027-01', '2027-02', '2028-02', '2028-03']);
+    const out = await run(w, at);
+    assert.equal(out.dateKey, dateKey);
+    assert.equal(out.archive, null);
+    assert.ok(!kinds(out).includes('sheet-ready') && !kinds(out).includes('team-sheet-ready'));
+    assert.deepEqual(w.db.docs('monthlyArchives'), []);
+  });
+}
+
+test('remindersDue: only the last day and the 1st have emails', () => {
+  const cal = (day, last = false) => ({ day, isLastDayOfMonth: last, currentMonth: '2027-02', prevMonth: '2027-01' });
+  assert.deepEqual(remindersDue(cal(1)).map((d) => d.kind), ['sheet-ready', 'team-sheet-ready']);
+  assert.deepEqual(remindersDue(cal(1)).map((d) => d.month), ['2027-01', '2027-01']);
+  assert.deepEqual(remindersDue(cal(28, true)), [{ kind: 'month-closing', month: '2027-02' }]);
+  for (const day of [2, 3, 4, 5, 15, 27]) assert.deepEqual(remindersDue(cal(day)), [], `day ${day}`);
 });
 
 test('a failed send is logged as failed with the error, and retried on the next run', async () => {
@@ -255,8 +459,8 @@ test('a failed send is logged as failed with the error, and retried on the next 
     return realSend(m);
   };
   const first = await run(w, '2026-12-30T22:00:00Z');
-  assert.equal(first.emails.sent.length, 1);
-  assert.equal(first.emails.failed.length, 1);
+  assert.equal(em(first).sent.length, 1);
+  assert.equal(em(first).failed.length, 1);
   const failed = w.db.get('reminderLog', 'month-closing_2026-12_u_bina');
   assert.equal(failed?.status, 'failed');
   assert.match(failed.error, /SMTP 421/);
@@ -265,8 +469,8 @@ test('a failed send is logged as failed with the error, and retried on the next 
   // A manual re-run the same day: Amal is not emailed twice, Bina is retried
   w.sendEmail = realSend;
   const second = await run(w, '2026-12-30T23:00:00Z');
-  assert.deepEqual(second.emails.sent.map((s) => s.uid), ['u_bina']);
-  assert.ok(second.emails.skipped.some((s) => s.uid === 'u_amal' && s.reason === 'already sent'));
+  assert.deepEqual(em(second).sent.map((s) => s.uid), ['u_bina']);
+  assert.ok(em(second).skipped.some((s) => s.uid === 'u_amal' && s.reason === 'already sent'));
   const retried = w.db.get('reminderLog', 'month-closing_2026-12_u_bina');
   assert.equal(retried.status, 'sent');
   assert.equal(retried.attempts, 2);
@@ -277,7 +481,7 @@ test('a run that fails before reaching anyone still leaves a failed run record',
   const w = world(['2026-12']);
   w.auth = { async listUsers() { throw new Error('Listing Firebase Auth users failed: HTTP 403'); } };
   const out = await run(w, '2026-12-30T22:00:00Z');
-  assert.match(out.emails.error, /HTTP 403/);
+  assert.match(em(out).error, /HTTP 403/);
   assert.equal(w.sent.length, 0);
   const runLog = w.db.get('reminderLog', 'run_month-closing_2026-12_2026-12-31');
   assert.equal(runLog?.status, 'failed');
@@ -289,7 +493,7 @@ test('with no Auth lister at all, the failure is recorded rather than lost', asy
   const w = world(['2026-12']);
   w.auth = null;
   const out = await run(w, '2026-12-30T22:00:00Z');
-  assert.match(out.emails.error, /No Auth user lister/);
+  assert.match(em(out).error, /No Auth user lister/);
   assert.equal(w.db.get('reminderLog', 'run_month-closing_2026-12_2026-12-31')?.status, 'failed');
 });
 
@@ -299,9 +503,9 @@ test('if the attempt cannot be recorded, nothing is sent', async () => {
   w.db.failWritesTo.add('reminderLog');
   const out = await run(w, '2026-12-30T22:00:00Z');
   assert.equal(w.sent.length, 0);
-  assert.equal(out.emails.failed.length, 2);
-  assert.ok(out.emails.failed.every((f) => /not sent/.test(f.error)));
-  assert.ok(out.emails.logProblems?.length > 0, 'the unwritable run record is reported');
+  assert.equal(em(out).failed.length, 2);
+  assert.ok(em(out).failed.every((f) => /not sent/.test(f.error)));
+  assert.ok(em(out).logProblems?.length > 0, 'the unwritable run record is reported');
 });
 
 test('colomboCalendar ignores the server zone at every hour around midnight Colombo', () => {
@@ -334,41 +538,51 @@ test('dryRunDate maps to the real cron instant: 03:30 Colombo is 22:00 UTC the d
   assert.equal(parseDateKey('2027-1-3'), null);
 });
 
-test('dry run of the 3rd: builds the sheet-ready emails with attachments, writes and sends nothing', async () => {
+test('dry run of the 1st with no archive yet: sheets built in memory, attached, nothing written or sent', async () => {
   process.env.TZ = 'UTC';
-  const w = world(['2026-12']);
-  await run(w, '2027-01-01T22:00:00Z'); // the real archive run on the 2nd
-  const sentBefore = w.sent.length;
+  const w = world(['2027-01']);
   const before = frozen(w.db);
 
-  const out = await dry(w, '2027-01-03');
+  const out = await dry(w, '2027-02-01');
 
   assert.equal(frozen(w.db), before, 'Firestore unchanged');
-  assert.equal(w.sent.length, sentBefore, 'nothing sent');
+  assert.equal(w.sent.length, 0, 'nothing sent');
   assert.equal(out.dryRun, true);
-  assert.equal(out.dateKey, '2027-01-03');
-  assert.equal(out.emails.kind, 'sheet-ready');
-  assert.equal(out.emails.error, undefined);
-  assert.equal(out.wouldSend.length, 2);
-  assert.ok(out.wouldSend.every((m) => m.attachments.length === 1 && m.attachments[0].bytes > 0));
-  assert.deepEqual(out.emails.wouldSend.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
+  assert.equal(out.dateKey, '2027-02-01');
+  assert.equal(out.archive.month, '2027-01');
+  assert.equal(out.archive.outcome, 'archived');
+  assert.deepEqual(out.emails.map((e) => e.kind), ['sheet-ready', 'team-sheet-ready']);
+  assert.ok(out.emails.every((e) => e.error === undefined));
+  // The staff emails find the sheets the (recorded) archive step just made
+  const staffMail = out.wouldSend.filter((m) => m.to !== 'admin@example.test');
+  assert.deepEqual(staffMail.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
+  assert.ok(staffMail.every((m) => m.attachments.length === 1 && m.attachments[0].bytes > 0
+    && m.attachments[0].filename.endsWith('_January_2027_Timesheet.xlsx')));
+  const adminMail = out.wouldSend.filter((m) => m.to === 'admin@example.test');
+  assert.equal(adminMail.length, 1);
+  assert.deepEqual(adminMail[0].attachments, []);
   const paths = out.wouldWrite.map((x) => x.path);
-  assert.ok(paths.includes('snapshots/2027-01-03'));
-  assert.ok(paths.includes('reminderLog/run_sheet-ready_2026-12_2027-01-03'));
-  assert.ok(paths.includes('reminderLog/sheet-ready_2026-12_u_amal'));
+  for (const p of ['snapshots/2027-02-01', 'archiveFiles/_team_2027-01', 'monthlyArchives/u_amal_2027-01',
+    'archiveLog/2027-01_2027-02-01_initial', 'reminderLog/sheet-ready_2027-01_u_amal',
+    'reminderLog/team-sheet-ready_2027-01_u_admin', 'reminderLog/run_team-sheet-ready_2027-01_2027-02-01']) {
+    assert.ok(paths.includes(p), `would write ${p}`);
+  }
   assert.ok(out.wouldWrite.every((x) => !('data' in x)), 'values (e.g. files) are never echoed');
 });
 
-test('dry run of the 2nd: builds the archive workbooks, writes nothing', async () => {
+test('dry run of the 4th: reports what a re-archive would rewrite, writes nothing', async () => {
   process.env.TZ = 'UTC';
-  const w = world(['2026-12']);
+  const w = world(['2027-01']);
+  await run(w, '2027-01-31T22:00:00Z'); // the real run on the 1st
+  w.db.seed('attendance', 'u_bina_2027-01-29', { userId: 'u_bina', date: '2027-01-29', status: 'Present', checkIn: '09:00', checkOut: '17:00', minutes: 480 });
   const before = frozen(w.db);
-  const out = await dry(w, '2027-01-02');
+  const out = await dry(w, '2027-02-04');
   assert.equal(frozen(w.db), before);
-  assert.equal(out.archive.month, '2026-12');
-  assert.equal(out.archive.staffArchived, STAFF.length);
-  assert.ok(out.wouldWrite.some((x) => x.op === 'batch.set' && x.path === 'archiveFiles/_team_2026-12'));
-  assert.equal(out.emails, null);
+  assert.equal(out.archive.outcome, 're-archived');
+  assert.deepEqual(out.archive.changedStaff.map((c) => c.uid), ['u_bina']);
+  assert.ok(out.wouldWrite.some((x) => x.op === 'batch.set' && x.path === 'archiveFiles/u_bina_2027-01'));
+  assert.ok(!out.wouldWrite.some((x) => x.path === 'archiveFiles/u_amal_2027-01'));
+  assert.deepEqual(out.emails, []);
 });
 
 test('dry run of the last day: month-closing recipients, and pruning is only reported', async () => {
@@ -379,7 +593,7 @@ test('dry run of the last day: month-closing recipients, and pruning is only rep
   const out = await dry(w, '2026-12-31');
   assert.equal(frozen(w.db), before, 'old snapshot not deleted');
   assert.deepEqual(out.snapshot.wouldPrune, ['2026-10-01']);
-  assert.equal(out.emails.kind, 'month-closing');
+  assert.deepEqual(out.emails.map((e) => e.kind), ['month-closing']);
   assert.equal(out.wouldSend.length, 2);
   assert.ok(out.wouldWrite.some((x) => x.op === 'batch.delete' && x.path === 'snapshots/2026-10-01'));
 });
@@ -389,7 +603,7 @@ test('a dry run reports an Auth failure instead of hiding it', async () => {
   const w = world(['2026-12']);
   w.auth = { async listUsers() { throw new Error('Listing Firebase Auth users failed: HTTP 403'); } };
   const out = await dry(w, '2026-12-31');
-  assert.match(out.emails.error, /HTTP 403/);
+  assert.match(em(out).error, /HTTP 403/);
   assert.equal(out.wouldSend.length, 0);
 });
 
@@ -509,7 +723,7 @@ test('handler dryRun=true&dryRunDate=2026-12-31: real recipients via minted toke
   const { status, body, calls } = await viaHandler(w, { dryRun: 'true', dryRunDate: '2026-12-31' });
   assert.equal(status, 200);
   assert.equal(body.dryRun, true);
-  assert.equal(body.emails.error, undefined, `emails.error: ${body.emails.error}`);
+  assert.equal(em(body).error, undefined, `emails.error: ${em(body).error}`);
   assert.deepEqual(body.wouldSend.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
   assert.equal(frozen(w.db), before, 'Firestore unchanged');
   assert.equal(w.sent.length, 0, 'nothing sent');
@@ -521,7 +735,7 @@ test('handler cron run at 22:00 UTC on 30 Dec: sends the month-closing emails an
   const w = world(['2026-12']);
   const { status, body } = await viaHandler(w, {});
   assert.equal(status, 200);
-  assert.equal(body.emails.error, undefined, `emails.error: ${body.emails?.error}`);
+  assert.equal(em(body).error, undefined, `emails.error: ${em(body).error}`);
   assert.equal(w.sent.length, 2);
   for (const x of STAFF) assert.equal(w.db.get('reminderLog', `month-closing_2026-12_${x.uid}`)?.status, 'sent');
 });
@@ -530,7 +744,7 @@ test('handler with a missing credential reports which variable, and logs the fai
   process.env.TZ = 'UTC';
   const w = world(['2026-12']);
   const { body } = await viaHandler(w, {}, { env: { FIREBASE_PRIVATE_KEY: undefined } });
-  assert.match(body.emails.error, /FIREBASE_PRIVATE_KEY/);
+  assert.match(em(body).error, /FIREBASE_PRIVATE_KEY/);
   assert.equal(w.sent.length, 0);
   assert.equal(w.db.get('reminderLog', 'run_month-closing_2026-12_2026-12-31')?.status, 'failed');
 });
@@ -539,6 +753,34 @@ test('handler surfaces a rejected token request instead of a generic failure', a
   process.env.TZ = 'UTC';
   const w = world(['2026-12']);
   const { body } = await viaHandler(w, { dryRun: 'true', dryRunDate: '2026-12-31' }, { google: { tokenStatus: 400 } });
-  assert.match(body.emails.error, /OAuth token failed: HTTP 400.*invalid_grant/);
+  assert.match(em(body).error, /OAuth token failed: HTTP 400.*invalid_grant/);
   assert.deepEqual(body.wouldSend, []);
+});
+
+test('handler dryRun=true&dryRunDate=2027-02-01: archive, own sheets attached, admin link - nothing written or sent', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2027-01']);
+  const before = frozen(w.db);
+  const { status, body } = await viaHandler(w, { dryRun: 'true', dryRunDate: '2027-02-01' });
+  assert.equal(status, 200);
+  assert.equal(body.dateKey, '2027-02-01');
+  assert.equal(body.archive.month, '2027-01');
+  assert.deepEqual(body.emails.map((e) => e.kind), ['sheet-ready', 'team-sheet-ready']);
+  for (const e of body.emails) assert.equal(e.error, undefined, `${e.kind} error: ${e.error}`);
+  const staffMail = body.wouldSend.filter((m) => m.to !== 'admin@example.test');
+  assert.deepEqual(staffMail.map((m) => m.to).sort(), STAFF.map((x) => x.email).sort());
+  assert.ok(staffMail.every((m) => m.attachments.length === 1));
+  assert.deepEqual(body.wouldSend.filter((m) => m.to === 'admin@example.test').map((m) => m.attachments), [[]]);
+  assert.equal(frozen(w.db), before, 'Firestore unchanged');
+  assert.equal(w.sent.length, 0, 'nothing sent');
+});
+
+test('handler cron run at 22:00 UTC on 31 Jan: archives January and sends both sets of emails', async () => {
+  process.env.TZ = 'UTC';
+  const w = world(['2027-01']);
+  const { status, body } = await viaHandler(w, {}, { at: '2027-01-31T22:00:00Z' });
+  assert.equal(status, 200);
+  assert.equal(body.archive.outcome, 'archived');
+  assert.equal(w.sent.length, 3);
+  assert.equal(w.db.get('reminderLog', 'team-sheet-ready_2027-01_u_admin')?.status, 'sent');
 });

@@ -12,7 +12,7 @@ const ArchivesPage = () => {
   }
 
   return (
-    <StaffShell title="Archives" subtitle="Permanent Excel snapshots of your timesheet, archived on the 2nd of each month.">
+    <StaffShell title="Archives" subtitle="Permanent Excel snapshots of your timesheet, archived on the 1st of each month.">
       <ArchivesPanel isAdmin={false} currentUser={user} />
     </StaffShell>
   );

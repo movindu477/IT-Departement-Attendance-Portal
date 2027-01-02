@@ -112,6 +112,14 @@ await check('ALLOW own monthlyReports query (as the month-end banner issues it)'
 await check("DENY  monthlyReports query not limited to own userId",
   assertFails(getDocs(query(collection(me, 'monthlyReports'), where('month', '==', '2026-09')))));
 
+// --- archiveLog: server-only (no rule of its own, so default-deny) -----------
+await check('DENY  staff reads archiveLog',
+  assertFails(getDoc(doc(me, 'archiveLog', '2026-09_2026-10-01_initial'))));
+await check('DENY  admin client reads archiveLog',
+  assertFails(getDoc(doc(admin, 'archiveLog', '2026-09_2026-10-01_initial'))));
+await check('DENY  admin client writes archiveLog',
+  assertFails(setDoc(doc(admin, 'archiveLog', '2026-09_2026-10-01_initial'), { outcome: 'archived' })));
+
 // --- reminderLog: server-only -------------------------------------------------
 await check('DENY  staff reads reminderLog',
   assertFails(getDoc(doc(me, 'reminderLog', `sheet-ready_2026-09_${ME}`))));

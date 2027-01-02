@@ -3,7 +3,8 @@
 //  When the staff dashboard shows its month-end banner, and for which month.
 //
 //    last 3 days of a month   'closing'  that month - check entries are complete
-//    first 7 days of a month  'ready'    last month - the sheet is available
+//    first 7 days of a month  'ready'    last month - the sheet is in Archives
+//                                        (made by the cron at 03:30 on the 1st)
 //
 //  Only for a month the person worked at least one day in and has no
 //  monthlyReports document for. A reminder, never a warning: nothing is
@@ -26,7 +27,7 @@ const pad = (n) => String(n).padStart(2, '0');
  * @returns {null | {
  *   phase: 'closing' | 'ready', month: string, monthName: string,
  *   daysLeft?: number,   // closing: 0 = today, 1 = tomorrow, 2
- *   archived?: boolean,  // ready: false on the 1st - the archive runs early on the 2nd
+ *   archived?: boolean,  // ready: false before 04:00 on the 1st - the archive runs at 03:30
  *   dismissKey: string
  * }}
  */
@@ -34,6 +35,7 @@ export function monthEndBanner({ today = new Date(), records = [], exportedMonth
   const y = today.getFullYear();
   const m = today.getMonth();
   const d = today.getDate();
+  const hour = today.getHours();
   const lastDay = new Date(y, m + 1, 0).getDate();
 
   let state;
@@ -41,7 +43,8 @@ export function monthEndBanner({ today = new Date(), records = [], exportedMonth
     state = { phase: 'closing', year: y, monthIndex: m, daysLeft: lastDay - d };
   } else if (d <= 7) {
     const prev = new Date(y, m - 1, 1);
-    state = { phase: 'ready', year: prev.getFullYear(), monthIndex: prev.getMonth(), archived: d >= 2 };
+    // The cron archives at 03:30 Colombo on the 1st (staff browsers run on Colombo time)
+    state = { phase: 'ready', year: prev.getFullYear(), monthIndex: prev.getMonth(), archived: d > 1 || hour >= 4 };
   } else {
     return null;
   }

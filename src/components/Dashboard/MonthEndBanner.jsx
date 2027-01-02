@@ -8,13 +8,13 @@ const MonthEndBanner = ({ banner, onDownload, onOpenArchives, onDismiss }) => {
   if (banner.phase === 'closing') {
     const when = banner.daysLeft === 0 ? 'today' : banner.daysLeft === 1 ? 'tomorrow' : `in ${banner.daysLeft} days`;
     title = `${banner.monthName} closes ${when}.`;
-    body = 'Check your entries are complete. Your sheet is archived automatically on the 2nd.';
+    body = 'Check your entries are complete. Your sheet is archived automatically on the 1st.';
   } else if (banner.archived) {
-    title = `${banner.monthName} is ready to download.`;
-    body = 'Your timesheet has been archived automatically — download it from Archives whenever you need it.';
+    title = `Your ${banner.monthName} sheet is ready.`;
+    body = "It's been archived automatically — it's in Archives whenever you need it.";
   } else {
     title = `${banner.monthName} has closed.`;
-    body = 'Your timesheet is archived automatically tomorrow — download a copy now if you need one.';
+    body = 'Your sheet is archived automatically at 03:30 this morning — it will be in Archives shortly.';
   }
 
   const Icon = banner.phase === 'closing' ? CalendarClock : FileText;

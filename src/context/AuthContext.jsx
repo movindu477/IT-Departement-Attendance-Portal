@@ -12,6 +12,23 @@ import { DEFAULT_HOURLY_RATE } from '../utils/payroll';
 
 const AuthContext = createContext(null);
 
+/**
+ * Display name: users/{uid}.name, else the Auth display name, else the
+ * login email's local part ("first.last@..." -> "First Last"). Never a
+ * generic "User" while any of those exist - an admin profile created
+ * without a name field would otherwise show as "User".
+ */
+function profileName(storedName, firebaseUser) {
+  const stored = typeof storedName === 'string' ? storedName.trim() : '';
+  if (stored) return stored;
+  const display = firebaseUser.displayName?.trim();
+  if (display) return display;
+  const local = (firebaseUser.email || '').split('@')[0];
+  const fromEmail = local.split(/[._-]+/).filter(Boolean)
+    .map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join(' ');
+  return fromEmail || 'User';
+}
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -52,7 +69,7 @@ export const AuthProvider = ({ children }) => {
             setUser({
               uid: firebaseUser.uid,
               email: firebaseUser.email,
-              name: data.name || firebaseUser.displayName || 'User',
+              name: profileName(data.name, firebaseUser),
               jobTitle: data.jobTitle || 'Software Engineer',
               role: data.role || 'staff',
               // No stock photo fallback - Avatar.jsx already renders initials
@@ -63,11 +80,10 @@ export const AuthProvider = ({ children }) => {
             });
           } else {
             // Fallback if document doesn't exist
-            const displayName = firebaseUser.displayName || firebaseUser.email.split('@')[0].split('.').map(n => n.charAt(0).toUpperCase() + n.slice(1)).join(' ');
             setUser({
               uid: firebaseUser.uid,
               email: firebaseUser.email,
-              name: displayName,
+              name: profileName(null, firebaseUser),
               jobTitle: 'Software Engineer',
               role: 'staff',
               avatar: null,
@@ -76,11 +92,10 @@ export const AuthProvider = ({ children }) => {
           }
         } catch (e) {
           console.error("Error fetching user document from Firestore:", e);
-          const displayName = firebaseUser.displayName || firebaseUser.email.split('@')[0].split('.').map(n => n.charAt(0).toUpperCase() + n.slice(1)).join(' ');
           setUser({
             uid: firebaseUser.uid,
             email: firebaseUser.email,
-            name: displayName,
+            name: profileName(null, firebaseUser),
             jobTitle: 'Software Engineer',
             role: 'staff',
             avatar: null,

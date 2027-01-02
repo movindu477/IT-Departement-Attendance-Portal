@@ -18,7 +18,7 @@ const PAGE_HEADINGS = {
   '/admin': ['Overview', "The whole department's attendance, hours and exports at a glance."],
   '/admin/payroll': ['Payroll', 'Hours and pay for every staff member this month.'],
   '/admin/reports': ['Reports', 'Monthly report activity and team timesheet exports.'],
-  '/admin/archives': ['Archives', 'Frozen team and individual Excel sheets, stored on the 2nd of each month.'],
+  '/admin/archives': ['Archives', 'Frozen team and individual Excel sheets, stored on the 1st of each month.'],
   '/admin/team': ['Team', 'Live online status, last seen activity and this month\'s attendance.'],
 };
 

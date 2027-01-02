@@ -1,17 +1,23 @@
 // api/_lib/reminders.js
 // -----------------------------------------------------------------
-//  Month-end reminder emails, sent from /api/daily-maintenance:
+//  Month-end emails, sent from /api/daily-maintenance (Colombo dates):
 //
-//    last day of the month  'month-closing'  everyone with worked days that
-//                                            month: check entries are complete
-//    3rd of the month       'sheet-ready'    anyone with no monthlyReports
-//                                            document for last month: their
-//                                            own sheet attached from archiveFiles
+//    last day of the month  'month-closing'     staff with worked days that
+//                                               month: check entries are complete
+//    1st of the month       'sheet-ready'       staff with worked days last
+//                                               month: their OWN sheet attached,
+//                                               from the archive made minutes
+//                                               earlier in the same run
+//    1st of the month       'team-sheet-ready'  admins (Auth admin claim): the
+//                                               team sheet is in Archives - a
+//                                               link only, never attached
 //
 //  Recipients come from Firebase Auth (see authUsers.js), never a Firestore
-//  field. Skipped: admin, disabled logins, anyone with users/{uid}.active ==
-//  false, anyone with no worked days, and anyone already sent this reminder
-//  (reminderLog), so a second run on the same day sends nothing twice.
+//  field. Staff emails skip admins, disabled logins, anyone with
+//  users/{uid}.active == false and anyone with no worked days. The admin email
+//  goes only to logins with the admin custom claim (users/{uid}.role is
+//  self-writable, so it never grants this). Everyone already sent a reminder
+//  (reminderLog) is skipped, so a second run on the same day sends nothing twice.
 //
 //  reminderLog records every attempt, not only successes:
 //    {kind}_{month}_{uid}         one per person: status 'sending' is written
@@ -26,7 +32,9 @@
 //                                 before reaching anyone.
 //
 //  Only ever attaches the recipient's OWN sheet - see sheetAttachment().
-//  The team sheet holds everyone's pay and is never attached to anything.
+//  The team sheet holds everyone's pay and is never attached to anything:
+//  'team-sheet-ready' is built without attachments and sendChecked() refuses
+//  any attachment on it.
 //
 //  Every send, skip and failure is returned for the cron's JSON response;
 //  one failed send never stops the rest.
@@ -34,19 +42,20 @@
 
 export const MONTH_CLOSING = 'month-closing';
 export const SHEET_READY = 'sheet-ready';
-export const REMINDER_KINDS = [MONTH_CLOSING, SHEET_READY];
+export const TEAM_SHEET_READY = 'team-sheet-ready';
+export const REMINDER_KINDS = [MONTH_CLOSING, SHEET_READY, TEAM_SHEET_READY];
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
 /**
- * Which reminder, if any, is due, given the cron's colomboCalendar() for
- * today (see colomboDate.js - the only place "today" is decided).
+ * Which emails are due today, in send order, given the cron's
+ * colomboCalendar() (see colomboDate.js - the only place "today" is decided).
  */
-export function reminderDue({ day, isLastDayOfMonth, currentMonth, prevMonth }) {
-  if (isLastDayOfMonth) return { kind: MONTH_CLOSING, month: currentMonth };
-  if (day === 3) return { kind: SHEET_READY, month: prevMonth };
-  return null;
+export function remindersDue({ day, isLastDayOfMonth, currentMonth, prevMonth }) {
+  if (isLastDayOfMonth) return [{ kind: MONTH_CLOSING, month: currentMonth }];
+  if (day === 1) return [{ kind: SHEET_READY, month: prevMonth }, { kind: TEAM_SHEET_READY, month: prevMonth }];
+  return [];
 }
 
 /** reminderLog id of one cron run's record for a reminder kind and month. */
@@ -93,14 +102,23 @@ export function buildReminderEmail({ kind, month, firstName, portalUrl, attached
     subject = `${monthName} closes today - check your attendance entries`;
     paragraphs = [
       `Today is the last day of ${full}. Please check your attendance entries for ${monthName} are complete before the month closes.`,
-      'Your timesheet is archived automatically on the 2nd.',
+      'Your timesheet is archived automatically early tomorrow morning, on the 1st.',
     ];
+  } else if (kind === TEAM_SHEET_READY) {
+    subject = `The ${full} team sheet is ready`;
+    paragraphs = [
+      `${monthName} has closed, and the ${full} team timesheet has been generated.`,
+      "It's in Archives in the portal. It isn't attached to this email because it contains everyone's pay.",
+      'If anyone fills in a missing day, it is regenerated automatically on the 4th.',
+    ];
+    links.length = 0;
+    links.push({ label: 'Open team archives', href: `${base}/admin/archives` });
   } else {
     subject = `Your ${full} timesheet`;
     paragraphs = attached
-      ? [`Your ${full} timesheet is attached.`,
+      ? [`${monthName} has closed. Your ${full} timesheet is attached.`,
         "It's also saved in Archives in the portal, so you can download it again whenever you need it."]
-      : [`Your ${full} timesheet is saved in Archives in the portal.`,
+      : [`${monthName} has closed. Your ${full} timesheet is saved in Archives in the portal.`,
         "We couldn't attach it to this email, so please download it from Archives."];
     links.push({ label: 'View archives', href: `${base}/archives` });
   }
@@ -151,6 +169,17 @@ async function listAllAuthUsers(auth) {
   return users;
 }
 
+/**
+ * The one way a reminder is sent. The team sheet holds everyone's pay, so the
+ * admin email may never carry an attachment - refused here, not just omitted.
+ */
+export async function sendChecked(sendEmail, kind, message) {
+  if (kind === TEAM_SHEET_READY && message.attachments?.length) {
+    throw new Error('Refusing to attach anything to the team-sheet email: the team sheet holds everyone\'s pay.');
+  }
+  return sendEmail(message);
+}
+
 const nameOf = (profile, authUser) =>
   profile?.name?.trim() || authUser?.displayName?.trim() || authUser?.email?.split('@')[0] || null;
 const firstNameOf = (name) => (name ? capitalise(name.split(/\s+/)[0]) : null);
@@ -165,13 +194,12 @@ export async function runMonthReminders({
   if (!REMINDER_KINDS.includes(kind)) throw new Error(`Unknown reminder kind ${kind}`);
   if (!portalUrl) throw new Error('No portal URL (PORTAL_URL or VERCEL_PROJECT_PRODUCTION_URL) for the email buttons.');
 
-  const [authUsers, usersSnap, reportsSnap] = await Promise.all([
+  const [authUsers, usersSnap] = await Promise.all([
     listAllAuthUsers(auth),
     db.collection('users').get(),
-    kind === SHEET_READY ? db.collection('monthlyReports').where('month', '==', month).get() : null,
   ]);
   const profiles = new Map(usersSnap.docs.map((d) => [d.id, d.data()]));
-  const downloaded = new Set(reportsSnap ? reportsSnap.docs.map((d) => d.data().userId) : []);
+  const forAdmins = kind === TEAM_SHEET_READY;
 
   const result = { kind, month, sent: [], skipped: [], failed: [] };
   const authUids = new Set();
@@ -183,13 +211,18 @@ export async function runMonthReminders({
     const entry = { uid: user.uid, name, to: user.email || null };
 
     try {
+      const adminClaim = user.customClaims?.admin === true;
       let reason = null;
-      if (user.customClaims?.admin === true || profile?.role === 'admin') reason = 'admin';
+      if (forAdmins) {
+        // Only the Auth claim makes someone an admin here
+        if (!adminClaim) reason = 'not an admin';
+        else if (user.disabled) reason = 'login disabled';
+        else if (!user.email) reason = 'no email on the login';
+      } else if (adminClaim || profile?.role === 'admin') reason = 'admin';
       else if (user.disabled) reason = 'login disabled';
       else if (profile?.active === false) reason = 'inactive';
       else if (!user.email) reason = 'no email on the login';
       else if (!(workedDays(user.uid) > 0)) reason = `no worked days in ${month}`;
-      else if (kind === SHEET_READY && downloaded.has(user.uid)) reason = `already downloaded their ${month} sheet`;
 
       const logRef = db.collection('reminderLog').doc(reminderEntryId(kind, month, user.uid));
       let previous = null;
@@ -222,7 +255,7 @@ export async function runMonthReminders({
           error: null,
         }, { merge: true });
       } catch (err) {
-        throw new Error(`could not record the attempt in reminderLog, so it was not sent: ${err.message}`);
+        throw new Error(`could not record the attempt in reminderLog, so it was not sent: ${err.message}`, { cause: err });
       }
 
       let sent;
@@ -231,7 +264,7 @@ export async function runMonthReminders({
           ? await sheetAttachment(db, user.uid, month, name)
           : { attachment: null, note: null };
         const email = buildReminderEmail({ kind, month, firstName: firstNameOf(name), portalUrl, attached: !!attachment });
-        const { messageId } = await sendEmail({ to: user.email, ...email, attachments: attachment ? [attachment] : [] });
+        const { messageId } = await sendChecked(sendEmail, kind, { to: user.email, ...email, attachments: attachment ? [attachment] : [] });
         sent = { ...entry, attachment: attachment?.filename ?? null, messageId };
         if (note) sent.note = `${note}; sent without the attachment`;
       } catch (err) {
@@ -266,7 +299,7 @@ export async function runMonthReminders({
 
   // Worked days recorded against someone with no login at all
   for (const [uid, profile] of profiles) {
-    if (!authUids.has(uid) && profile.role !== 'admin' && workedDays(uid) > 0) {
+    if (!forAdmins && !authUids.has(uid) && profile.role !== 'admin' && workedDays(uid) > 0) {
       result.skipped.push({ uid, name: nameOf(profile), to: null, reason: 'no login account' });
     }
   }
@@ -291,6 +324,6 @@ export async function sendTestReminder({ db, to, kind, month, uid, portalUrl, se
     ? await sheetAttachment(db, uid, month, name)
     : { attachment: null, note: kind === SHEET_READY ? 'no testUser given, so no sheet to attach' : null };
   const email = buildReminderEmail({ kind, month, firstName: firstNameOf(name), portalUrl, attached: !!attachment });
-  const { messageId } = await sendEmail({ to, ...email, attachments: attachment ? [attachment] : [] });
+  const { messageId } = await sendChecked(sendEmail, kind, { to, ...email, attachments: attachment ? [attachment] : [] });
   return { test: true, kind, month, to, uid: uid ?? null, subject: email.subject, attachment: attachment?.filename ?? null, note, messageId };
 }

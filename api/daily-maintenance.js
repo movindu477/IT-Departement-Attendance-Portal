@@ -14,32 +14,39 @@
 //  the Asia/Colombo date, whatever the server's time zone. The cron fires at
 //  22:00 UTC, which is already the next day (03:30) in Colombo.
 //
-//  Additionally, when today in Asia/Colombo is the 2nd of the month (or when
-//  an authenticated manual request passes `?archiveMonth=YYYY-MM`):
+//  Additionally, on the 1st of the month in Asia/Colombo (or when an
+//  authenticated manual request passes `?archiveMonth=YYYY-MM`):
 //    4. Generates last month's per-staff and team Excel workbooks using the
 //       same pure builders as the browser exports (`buildTimesheetWorkbook`
 //       and `buildTeamWorkbook`). The file goes to `archiveFiles/{id}` as
 //       base64 and its metadata to `monthlyArchives/{id}` under the same id,
-//       so listing archives never reads file bytes. The outcome (or the
-//       error) is recorded on that night's snapshot as `archive`.
+//       so listing archives never reads file bytes. Each sheet stores a
+//       fingerprint of its inputs (`sourceHash`).
+//    On the 4th, re-checks last month: any sheet whose inputs changed since
+//       the 1st (e.g. a missing day filled in) is regenerated and overwritten,
+//       with the team sheet; if nothing changed, nothing is rewritten.
+//    Every outcome goes to archiveLog (kept forever) and onto that night's
+//    snapshot as `archive`.
 //
-//  On the last day of the month and on the 3rd (Colombo time):
-//    5. Sends the month-end reminder emails - see api/_lib/reminders.js.
+//  On the last day of the month and on the 1st (Colombo time):
+//    5. Sends the month-end emails - see api/_lib/reminders.js: month-closing
+//       on the last day; on the 1st each person's own sheet, then the admin's
+//       team-sheet notice (a link, never the sheet).
 //       Every run, attempt and failure is recorded in reminderLog; a failed
 //       send never stops the run.
 //
 //  `?testEmail=<address>` does none of the above: it sends a single reminder
-//  to that address and returns. Optional: `testType=month-closing|sheet-ready`
-//  (default sheet-ready), `testUser=<uid>` (that person's name and own sheet),
-//  `testMonth=YYYY-MM` (default: last month for sheet-ready, this month for
-//  month-closing).
+//  to that address and returns. Optional: `testType=month-closing|sheet-ready|
+//  team-sheet-ready` (default sheet-ready), `testUser=<uid>` (that person's
+//  name and own sheet), `testMonth=YYYY-MM` (default: last month, or this
+//  month for month-closing).
 //
 //  `?dryRun=true` runs the real path - Firestore reads, Auth recipients via
 //  _lib/authUsers.js, the emails built with their attachments, the archive
 //  workbooks built - but writes nothing and sends nothing, and returns what
 //  it would have done (see _lib/dryRun.js). `dryRunDate=YYYY-MM-DD` runs it
-//  as the cron's 03:30 run on that Colombo date instead of now, e.g. the 3rd
-//  to see the sheet-ready emails. Also reports the runtime's Node version
+//  as the cron's 03:30 run on that Colombo date instead of now, e.g. the 1st
+//  to see the archive and both sets of emails. Also reports the runtime's Node version
 //  and whether firebase-admin/auth can be loaded there.
 //
 //  Server-only secrets: CRON_SECRET, FIREBASE_PROJECT_ID,
@@ -48,6 +55,7 @@
 //  Vercel provides for the email buttons.
 // -----------------------------------------------------------------
 
+import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, FieldPath, FieldValue, Timestamp } from 'firebase-admin/firestore';
@@ -56,7 +64,7 @@ import { restAuthUsers, serviceAccountFromEnv } from './_lib/authUsers.js';
 import { colomboCalendar, colomboInstant, parseDateKey } from './_lib/colomboDate.js';
 import { readOnlyFirestore, recordingSender } from './_lib/dryRun.js';
 import {
-  reminderDue,
+  remindersDue,
   reminderRunId,
   runMonthReminders,
   sendTestReminder,
@@ -171,17 +179,38 @@ export async function saveArchive(db, { id, fileDoc, metadata }) {
   await batch.commit();
 }
 
+// Record fields a timesheet is built from - what the fingerprint covers
+const SHEET_RECORD_FIELDS = ['date', 'status', 'checkIn', 'checkOut', 'reason', 'minutes'];
+
+const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
 /**
- * Builds the per-staff + team Excel archives for `targetMonth` (`YYYY-MM`)
- * without writing anything. Returns `{ id, fileDoc, metadata, buffer }` per
- * sheet, the team sheet last. Also used by scripts/regenerateArchive.cjs.
+ * Fingerprint of everything one person's sheet is built from: their records
+ * for the month, name and weekday rate. Same inputs -> same sheet, so a
+ * changed fingerprint is what makes the 4th re-archive a sheet.
  */
-export async function buildMonthArchives({
-  db,
-  targetMonth,
-  staffUsers,
-  serverTimestamp = () => FieldValue.serverTimestamp(),
-}) {
+export function staffSheetFingerprint(member) {
+  return fingerprint({
+    uid: member.uid,
+    name: member.name,
+    weekdayRate: member.weekdayRate,
+    records: member.records.map((r) => SHEET_RECORD_FIELDS.map((f) => r[f] ?? null)),
+  });
+}
+
+/** Fingerprint of the team sheet: every staff sheet's inputs plus weekend rates. */
+export function teamSheetFingerprint(staffForExport, rates) {
+  return fingerprint({
+    rates: [rates.saturdayRate, rates.sundayRate],
+    staff: staffForExport.map((m) => [m.uid, m.sourceHash]),
+  });
+}
+
+/**
+ * Reads everything the `targetMonth` sheets are built from and fingerprints
+ * it. Writes nothing.
+ */
+export async function loadMonthSheetInputs({ db, targetMonth, staffUsers }) {
   const [year, monthNum] = targetMonth.split('-').map(Number);
   const monthDate = new Date(year, monthNum - 1, 1);
 
@@ -213,7 +242,8 @@ export async function buildMonthArchives({
     .map((u) => {
       const records = (recordsByUid[u.uid] || [])
         .slice()
-        .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '')
+          || JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const weekdayRate = rateByUid[u.uid] ?? hourlyRateOf(null);
 
       let daysPresent = 0;
@@ -238,10 +268,32 @@ export async function buildMonthArchives({
     })
     // Someone marked inactive only gets a sheet for a month they have records in
     .filter((m) => m.active !== false || m.records.length > 0)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((m) => ({ ...m, sourceHash: staffSheetFingerprint(m) }));
+
+  return { monthDate, rates, staffForExport, teamHash: teamSheetFingerprint(staffForExport, rates) };
+}
+
+/**
+ * Builds the per-staff + team Excel archives for `targetMonth` (`YYYY-MM`)
+ * without writing anything. Returns `{ id, fileDoc, metadata, buffer }` per
+ * sheet, the team sheet last. `onlyUids` limits the staff sheets built (the
+ * team sheet is always built). Also used by scripts/regenerateArchive.cjs.
+ */
+export async function buildMonthArchives({
+  db,
+  targetMonth,
+  staffUsers,
+  serverTimestamp = () => FieldValue.serverTimestamp(),
+  inputs = null,
+  onlyUids = null,
+}) {
+  const { monthDate, rates, staffForExport, teamHash } =
+    inputs || await loadMonthSheetInputs({ db, targetMonth, staffUsers });
 
   const archives = [];
   for (const member of staffForExport) {
+    if (onlyUids && !onlyUids.has(member.uid)) continue;
     const { workbook } = buildTimesheetWorkbook(monthDate, member.records, { name: member.name });
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
     const createdAt = serverTimestamp();
@@ -263,6 +315,7 @@ export async function buildMonthArchives({
         bytes: buffer.byteLength,
         daysPresent: member.daysPresent,
         totalHours: member.totalHours,
+        sourceHash: member.sourceHash,
         createdAt,
       },
     });
@@ -284,6 +337,7 @@ export async function buildMonthArchives({
       month: targetMonth,
       bytes: teamBuffer.byteLength,
       staffCount: staffForExport.length,
+      sourceHash: teamHash,
       createdAt,
     },
   });
@@ -291,18 +345,86 @@ export async function buildMonthArchives({
   return archives;
 }
 
-/** Builds and stores every archive for `targetMonth`. */
-export async function archiveMonthSheets(options) {
-  const archives = await buildMonthArchives(options);
-  for (const archive of archives) await saveArchive(options.db, archive);
+/**
+ * Archives `targetMonth` and records the outcome in archiveLog (kept forever).
+ *
+ *   mode 'initial' (the 1st) / 'manual' (?archiveMonth=): every sheet.
+ *   mode 'recheck' (the 4th): compares each sheet's fingerprint with the one
+ *     stored on the 1st. Rewrites only the staff sheets whose inputs changed
+ *     (e.g. a missing day filled in), plus the team sheet; writes nothing but
+ *     the log entry if nothing changed.
+ *
+ * Overwrites only ever replace a sheet with a newer one - nothing is deleted.
+ */
+export async function archiveMonthSheets({
+  db,
+  targetMonth,
+  staffUsers,
+  serverTimestamp = () => FieldValue.serverTimestamp(),
+  mode = 'manual',
+  dateKey = null,
+}) {
+  const logRef = db.collection('archiveLog').doc(`${targetMonth}_${dateKey ?? 'manual'}_${mode}`);
+  const log = (fields) => logRef.set({ month: targetMonth, dateKey, mode, at: serverTimestamp(), ...fields });
 
-  const team = archives.at(-1);
-  return {
-    month: options.targetMonth,
-    staffArchived: archives.length - 1,
-    teamId: team.id,
-    teamBytes: team.buffer.byteLength,
-  };
+  try {
+    const inputs = await loadMonthSheetInputs({ db, targetMonth, staffUsers });
+    const teamId = `_team_${targetMonth}`;
+    const ids = [...inputs.staffForExport.map((m) => `${m.uid}_${targetMonth}`), teamId];
+    const existingSnaps = await Promise.all(ids.map((id) => db.collection('monthlyArchives').doc(id).get()));
+    const existing = new Map(existingSnaps.map((snap, i) => [ids[i], snap.exists ? snap.data() : null]));
+
+    let onlyUids = null;
+    const changedStaff = [];
+    if (mode === 'recheck') {
+      for (const m of inputs.staffForExport) {
+        const prev = existing.get(`${m.uid}_${targetMonth}`);
+        const reason = !prev ? 'no sheet from the first run'
+          : !prev.sourceHash ? 'archived before change tracking'
+            : prev.sourceHash !== m.sourceHash ? 'attendance or pay inputs changed'
+              : null;
+        if (reason) changedStaff.push({ uid: m.uid, name: m.name, reason });
+      }
+      const prevTeam = existing.get(teamId);
+      const teamChanged = !prevTeam || prevTeam.sourceHash !== inputs.teamHash;
+      if (!changedStaff.length && !teamChanged) {
+        await log({ outcome: 'unchanged', changedStaff: [], staffArchived: 0, teamRewritten: false });
+        return { month: targetMonth, mode, outcome: 'unchanged', staffArchived: 0, changedStaff: [], teamRewritten: false };
+      }
+      onlyUids = new Set(changedStaff.map((c) => c.uid));
+    }
+
+    const archives = await buildMonthArchives({ db, targetMonth, staffUsers, serverTimestamp, inputs, onlyUids });
+    for (const archive of archives) {
+      const prev = existing.get(archive.id);
+      archive.metadata.revision = (Number(prev?.revision) || 0) + 1;
+      if (prev) archive.metadata.replacedAt = serverTimestamp();
+      await saveArchive(db, archive);
+    }
+
+    const team = archives.at(-1);
+    const outcome = mode === 'recheck' ? 're-archived' : 'archived';
+    const result = {
+      month: targetMonth,
+      mode,
+      outcome,
+      staffArchived: archives.length - 1,
+      changedStaff,
+      teamRewritten: true,
+      teamId: team.id,
+      teamBytes: team.buffer.byteLength,
+    };
+    await log({
+      outcome,
+      staffArchived: result.staffArchived,
+      changedStaff: changedStaff.map(({ uid, reason }) => ({ uid, reason })),
+      teamRewritten: true,
+    });
+    return result;
+  } catch (err) {
+    await log({ outcome: 'failed', error: err.message || String(err) }).catch(() => {});
+    throw err;
+  }
 }
 
 /**
@@ -410,35 +532,49 @@ export async function runDailyMaintenance({
     await batch.commit();
   }
 
-  // Monthly Excel archive on the 2nd (Colombo time), or explicit override.
-  // The outcome is recorded on tonight's snapshot either way, so a failure
+  // Monthly Excel archive (Colombo dates): last month's sheets on the 1st,
+  // re-checked on the 4th; or an explicit ?archiveMonth= override. The
+  // outcome is logged in archiveLog and on tonight's snapshot, so a failure
   // leaves a trace in Firestore and not only in the HTTP response.
-  const archiveTarget = forceArchiveMonth || (day === 2 ? prevMonth : null);
+  const archivePlan = forceArchiveMonth ? { month: forceArchiveMonth, mode: 'manual' }
+    : day === 1 ? { month: prevMonth, mode: 'initial' }
+      : day === 4 ? { month: prevMonth, mode: 'recheck' }
+        : null;
   let archiveResult = null;
-  if (archiveTarget) {
+  if (archivePlan) {
     try {
       archiveResult = await archiveMonthSheets({
         db,
-        targetMonth: archiveTarget,
+        targetMonth: archivePlan.month,
         staffUsers,
         serverTimestamp,
+        mode: archivePlan.mode,
+        dateKey,
       });
     } catch (err) {
       await snapshots.doc(dateKey)
-        .update({ archive: { status: 'failed', month: archiveTarget, error: err.message || String(err) } })
+        .update({ archive: { status: 'failed', ...archivePlan, error: err.message || String(err) } })
         .catch(() => {});
+      // No "your sheet is ready" email for a sheet that was not made
       throw err;
     }
     await snapshots.doc(dateKey)
-      .update({ archive: { status: 'done', month: archiveTarget, staffArchived: archiveResult.staffArchived } })
+      .update({
+        archive: {
+          status: archiveResult.outcome,
+          ...archivePlan,
+          staffArchived: archiveResult.staffArchived,
+          changedStaff: archiveResult.changedStaff.map((c) => c.uid),
+        },
+      })
       .catch(() => {});
   }
 
-  // Reminder emails. Any error here is reported and recorded in reminderLog,
-  // not thrown: the snapshot and archive above are already saved.
-  const due = reminderDue(today);
-  let emails = null;
-  if (due) {
+  // Emails, in order (on the 1st: staff sheets, then the admin's team-sheet
+  // notice). Any error is reported and recorded in reminderLog, not thrown:
+  // the snapshot and archive above are already saved.
+  const emails = [];
+  for (const due of remindersDue(today)) {
     const runRef = db.collection('reminderLog').doc(reminderRunId(due.kind, due.month, dateKey));
     const logProblems = [];
     const recordRun = async (fields) => {
@@ -452,9 +588,10 @@ export async function runDailyMaintenance({
     // Written before anything that can fail, so even a run that dies before
     // reaching anyone leaves a record
     await recordRun({ type: 'run', ...due, dateKey, status: 'started', startedAt: serverTimestamp() });
+    let result;
     try {
       if (!auth) throw new Error('No Auth user lister was provided, so recipients cannot be listed.');
-      emails = await runMonthReminders({
+      result = await runMonthReminders({
         db,
         auth,
         ...due,
@@ -464,18 +601,19 @@ export async function runDailyMaintenance({
         serverTimestamp,
       });
       await recordRun({
-        status: emails.failed.length ? 'finished with failures' : 'finished',
+        status: result.failed.length ? 'finished with failures' : 'finished',
         finishedAt: serverTimestamp(),
-        sent: emails.sent.length,
-        skipped: emails.skipped.map(({ uid, reason }) => ({ uid, reason })),
-        failed: emails.failed.map(({ uid, error }) => ({ uid, error })),
+        sent: result.sent.length,
+        skipped: result.skipped.map(({ uid, reason }) => ({ uid, reason })),
+        failed: result.failed.map(({ uid, error }) => ({ uid, error })),
         error: null,
       });
     } catch (err) {
-      emails = { ...due, error: err.message || String(err) };
-      await recordRun({ status: 'failed', finishedAt: serverTimestamp(), error: emails.error });
+      result = { ...due, error: err.message || String(err) };
+      await recordRun({ status: 'failed', finishedAt: serverTimestamp(), error: result.error });
     }
-    if (logProblems.length) emails.logProblems = logProblems;
+    if (logProblems.length) result.logProblems = logProblems;
+    emails.push(result);
   }
 
   return {
@@ -525,14 +663,13 @@ export async function runDryRun({ db, auth, now, forceArchiveMonth = null, porta
     portalUrl,
   });
 
-  const { sent, ...emailRest } = summary.emails || {};
   return {
     dryRun: true,
     note: 'Nothing was written and no email was sent.',
     simulatedAt: now.toISOString(),
     dateKey: summary.dateKey,
     archive: summary.archive,
-    emails: summary.emails ? { ...emailRest, wouldSend: sent } : null,
+    emails: summary.emails.map(({ sent, ...rest }) => ({ ...rest, wouldSend: sent ?? [] })),
     wouldSend: outbox,
     wouldWrite: writes,
     snapshot: {
