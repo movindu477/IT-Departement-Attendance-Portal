@@ -41,6 +41,11 @@
 //  name and own sheet), `testMonth=YYYY-MM` (default: last month, or this
 //  month for month-closing).
 //
+//  `?sendMonthEnd=YYYY-MM` does none of the above either: it sends the
+//  1st-of-month emails for the month that has just closed, from its already
+//  archived sheets, when the 1st's run was missed - see runMonthEndCatchUp().
+//  Days 1-7 only; with dryRun=true it is previewed instead.
+//
 //  `?dryRun=true` runs the real path - Firestore reads, Auth recipients via
 //  _lib/authUsers.js, the emails built with their attachments, the archive
 //  workbooks built - but writes nothing and sends nothing, and returns what
@@ -70,6 +75,7 @@ import {
   sendTestReminder,
   REMINDER_KINDS,
   SHEET_READY,
+  TEAM_SHEET_READY,
   MONTH_CLOSING,
 } from './_lib/reminders.js';
 import { buildTimesheetWorkbook, timesheetFileName } from '../src/utils/generateTimesheet.js';
@@ -428,6 +434,58 @@ export async function archiveMonthSheets({
 }
 
 /**
+ * Sends each due reminder run in order, recording every run and attempt in
+ * reminderLog (see _lib/reminders.js). Errors are returned, never thrown.
+ * Shared by the nightly cron and the ?sendMonthEnd= catch-up, so both send
+ * through exactly the same path.
+ */
+async function sendDueEmails({ db, auth, dues, dateKey, portalUrl, sendEmail, workedDays, serverTimestamp }) {
+  const emails = [];
+  for (const due of dues) {
+    const runRef = db.collection('reminderLog').doc(reminderRunId(due.kind, due.month, dateKey));
+    const logProblems = [];
+    const recordRun = async (fields) => {
+      try {
+        await runRef.set(fields, { merge: true });
+      } catch (err) {
+        logProblems.push(`reminderLog/${runRef.id} not written: ${err.message}`);
+      }
+    };
+
+    // Written before anything that can fail, so even a run that dies before
+    // reaching anyone leaves a record
+    await recordRun({ type: 'run', ...due, dateKey, status: 'started', startedAt: serverTimestamp() });
+    let result;
+    try {
+      if (!auth) throw new Error('No Auth user lister was provided, so recipients cannot be listed.');
+      result = await runMonthReminders({
+        db,
+        auth,
+        ...due,
+        portalUrl,
+        sendEmail,
+        workedDays: (uid) => workedDays(uid, due.month),
+        serverTimestamp,
+      });
+      await recordRun({
+        status: result.failed.length ? 'finished with failures' : 'finished',
+        finishedAt: serverTimestamp(),
+        sent: result.sent.length,
+        skipped: result.skipped.map(({ uid, reason }) => ({ uid, reason })),
+        failed: result.failed.map(({ uid, error }) => ({ uid, error })),
+        error: null,
+      });
+    } catch (err) {
+      result = { ...due, error: err.message || String(err) };
+      await recordRun({ status: 'failed', finishedAt: serverTimestamp(), error: result.error });
+    }
+    if (logProblems.length) result.logProblems = logProblems;
+    emails.push(result);
+  }
+  return emails;
+}
+
+/**
  * Core daily maintenance workflow, injectable for local testing.
  */
 export async function runDailyMaintenance({
@@ -573,48 +631,16 @@ export async function runDailyMaintenance({
   // Emails, in order (on the 1st: staff sheets, then the admin's team-sheet
   // notice). Any error is reported and recorded in reminderLog, not thrown:
   // the snapshot and archive above are already saved.
-  const emails = [];
-  for (const due of remindersDue(today)) {
-    const runRef = db.collection('reminderLog').doc(reminderRunId(due.kind, due.month, dateKey));
-    const logProblems = [];
-    const recordRun = async (fields) => {
-      try {
-        await runRef.set(fields, { merge: true });
-      } catch (err) {
-        logProblems.push(`reminderLog/${runRef.id} not written: ${err.message}`);
-      }
-    };
-
-    // Written before anything that can fail, so even a run that dies before
-    // reaching anyone leaves a record
-    await recordRun({ type: 'run', ...due, dateKey, status: 'started', startedAt: serverTimestamp() });
-    let result;
-    try {
-      if (!auth) throw new Error('No Auth user lister was provided, so recipients cannot be listed.');
-      result = await runMonthReminders({
-        db,
-        auth,
-        ...due,
-        portalUrl,
-        sendEmail,
-        workedDays: (uid) => workedByUidAndMonth[`${uid}__${due.month}`] || 0,
-        serverTimestamp,
-      });
-      await recordRun({
-        status: result.failed.length ? 'finished with failures' : 'finished',
-        finishedAt: serverTimestamp(),
-        sent: result.sent.length,
-        skipped: result.skipped.map(({ uid, reason }) => ({ uid, reason })),
-        failed: result.failed.map(({ uid, error }) => ({ uid, error })),
-        error: null,
-      });
-    } catch (err) {
-      result = { ...due, error: err.message || String(err) };
-      await recordRun({ status: 'failed', finishedAt: serverTimestamp(), error: result.error });
-    }
-    if (logProblems.length) result.logProblems = logProblems;
-    emails.push(result);
-  }
+  const emails = await sendDueEmails({
+    db,
+    auth,
+    dues: remindersDue(today),
+    dateKey,
+    portalUrl,
+    sendEmail,
+    workedDays: (uid, month) => workedByUidAndMonth[`${uid}__${month}`] || 0,
+    serverTimestamp,
+  });
 
   return {
     ok: true,
@@ -629,6 +655,81 @@ export async function runDailyMaintenance({
       mismatches: statsCheck.filter((s) => s.mismatch),
     },
     archive: archiveResult,
+    emails,
+  };
+}
+
+/** A catch-up request that is refused before anything is read or sent (HTTP 400). */
+export class CatchUpRefused extends Error {}
+
+/**
+ * ?sendMonthEnd=YYYY-MM: sends the 1st-of-month emails (each person's own
+ * sheet, then the admin's team-sheet notice) for a month whose 1st was missed
+ * - e.g. because a broken build was live that night.
+ *
+ * Send-only: it never archives, snapshots or prunes, and it refuses unless
+ *   - `month` is the month that has just closed (Colombo), and today is
+ *     between the 1st and the 7th;
+ *   - that month's team sheet and the sheet of everyone with worked days are
+ *     already archived (it attaches those stored files, nothing rebuilt).
+ * Recipients, skips and reminderLog are exactly the cron's (sendDueEmails),
+ * so anyone already sent that month's email is skipped: running it twice, or
+ * the cron running afterwards, sends nobody anything twice.
+ */
+export async function runMonthEndCatchUp({
+  db,
+  auth,
+  month,
+  now = new Date(),
+  portalUrl = portalUrlFromEnv(),
+  sendEmail = gmailSendEmail,
+  serverTimestamp = () => FieldValue.serverTimestamp(),
+}) {
+  const today = colomboCalendar(now);
+  if (month !== today.prevMonth) {
+    throw new CatchUpRefused(`Only the month that has just closed (${today.prevMonth}) can be sent, not ${month}.`);
+  }
+  if (today.day > 7) {
+    throw new CatchUpRefused(`sendMonthEnd only runs in the first 7 days of the month; today is ${today.dateKey}.`);
+  }
+
+  const [usersSnap, archivesSnap, attSnap] = await Promise.all([
+    db.collection('users').get(),
+    db.collection('monthlyArchives').where('month', '==', month).get(),
+    db.collection('attendance').where('date', '>=', `${month}-01`).where('date', '<=', `${month}-31`).get(),
+  ]);
+  const archived = new Set(archivesSnap.docs.map((d) => d.id));
+  if (!archived.has(`_team_${month}`)) {
+    throw new CatchUpRefused(`The ${month} team sheet is not archived yet; archive the month first (?archiveMonth=${month}).`);
+  }
+
+  const worked = {};
+  attSnap.forEach((d) => {
+    const r = d.data();
+    if (r.userId && isWorkedRecord(r)) worked[r.userId] = (worked[r.userId] || 0) + 1;
+  });
+  const admins = new Set(usersSnap.docs.filter((d) => d.get('role') === 'admin').map((d) => d.id));
+  const missing = Object.keys(worked).filter((uid) => !admins.has(uid) && !archived.has(`${uid}_${month}`));
+  if (missing.length) {
+    throw new CatchUpRefused(`No archived ${month} sheet for ${missing.join(', ')}; archive the month first (?archiveMonth=${month}).`);
+  }
+
+  const emails = await sendDueEmails({
+    db,
+    auth,
+    dues: [{ kind: SHEET_READY, month }, { kind: TEAM_SHEET_READY, month }],
+    dateKey: today.dateKey,
+    portalUrl,
+    sendEmail,
+    workedDays: (uid) => worked[uid] || 0,
+    serverTimestamp,
+  });
+  return {
+    ok: emails.every((e) => !e.error && !e.failed?.length),
+    catchUp: true,
+    month,
+    dateKey: today.dateKey,
+    sheetsArchived: archived.size,
     emails,
   };
 }
@@ -650,9 +751,22 @@ async function firebaseAdminAuthLoads() {
  * The real daily run with every write recorded instead of executed and every
  * email kept instead of sent. Returns what it would have done.
  */
-export async function runDryRun({ db, auth, now, forceArchiveMonth = null, portalUrl }) {
+export async function runDryRun({ db, auth, now, forceArchiveMonth = null, catchUpMonth = null, portalUrl }) {
   const { db: readOnlyDb, writes } = readOnlyFirestore(db);
   const { sendEmail, outbox } = recordingSender();
+
+  if (catchUpMonth) {
+    const result = await runMonthEndCatchUp({ db: readOnlyDb, auth, month: catchUpMonth, now, portalUrl, sendEmail });
+    return {
+      dryRun: true,
+      note: 'Nothing was written and no email was sent.',
+      simulatedAt: now.toISOString(),
+      ...result,
+      emails: result.emails.map(({ sent, ...rest }) => ({ ...rest, wouldSend: sent ?? [] })),
+      wouldSend: outbox,
+      wouldWrite: writes,
+    };
+  }
 
   const summary = await runDailyMaintenance({
     db: readOnlyDb,
@@ -707,6 +821,15 @@ export default async function handler(req, res) {
   if (dryRun && q.testEmail !== undefined) {
     return res.status(400).json({ error: 'dryRun cannot be combined with testEmail' });
   }
+  const catchUpMonth = q.sendMonthEnd === undefined ? null : String(q.sendMonthEnd);
+  if (catchUpMonth !== null) {
+    if (!/^\d{4}-\d{2}$/.test(catchUpMonth)) {
+      return res.status(400).json({ error: 'Invalid sendMonthEnd; expected YYYY-MM' });
+    }
+    if (rawMonth !== undefined || q.testEmail !== undefined || q.dryRunDate !== undefined) {
+      return res.status(400).json({ error: 'sendMonthEnd cannot be combined with archiveMonth, testEmail or dryRunDate' });
+    }
+  }
 
   if (dryRun) {
     let now = deps.now();
@@ -726,12 +849,32 @@ export default async function handler(req, res) {
         auth: getAuthUsers(),
         now,
         forceArchiveMonth: rawMonth ? String(rawMonth) : null,
+        catchUpMonth,
         portalUrl: portalUrlFromEnv(),
       });
       return res.status(200).json({ ...result, diagnostics });
     } catch (err) {
+      if (err instanceof CatchUpRefused) return res.status(400).json({ dryRun: true, error: err.message, diagnostics });
       console.error('dry run failed:', err);
       return res.status(500).json({ dryRun: true, error: err.message || String(err), diagnostics });
+    }
+  }
+
+  // The missed 1st-of-month emails for the month that just closed - nothing else
+  if (catchUpMonth !== null) {
+    try {
+      const result = await runMonthEndCatchUp({
+        db: deps.firestore(),
+        auth: getAuthUsers(),
+        month: catchUpMonth,
+        now: deps.now(),
+        sendEmail: deps.sendEmail,
+      });
+      return res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof CatchUpRefused) return res.status(400).json({ ok: false, catchUp: true, error: err.message });
+      console.error('sendMonthEnd failed:', err);
+      return res.status(500).json({ ok: false, catchUp: true, error: err.message || String(err) });
     }
   }
 

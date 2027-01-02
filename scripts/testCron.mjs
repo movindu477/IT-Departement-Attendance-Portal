@@ -17,7 +17,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 // the tests - even on a laptop that is itself set to Asia/Colombo.
 process.env.TZ = 'America/Los_Angeles';
 assert.notEqual(Intl.DateTimeFormat().resolvedOptions().timeZone, 'Asia/Colombo');
-const { default: handler, deps, runDailyMaintenance, runDryRun } = await import('../api/daily-maintenance.js');
+const { default: handler, deps, runDailyMaintenance, runDryRun, runMonthEndCatchUp, archiveMonthSheets } = await import('../api/daily-maintenance.js');
 const { colomboCalendar, colomboInstant, daysInMonth, parseDateKey } = await import('../api/_lib/colomboDate.js');
 const { readOnlyFirestore } = await import('../api/_lib/dryRun.js');
 const { sendChecked, remindersDue } = await import('../api/_lib/reminders.js');
@@ -783,4 +783,122 @@ test('handler cron run at 22:00 UTC on 31 Jan: archives January and sends both s
   assert.equal(body.archive.outcome, 'archived');
   assert.equal(w.sent.length, 3);
   assert.equal(w.db.get('reminderLog', 'team-sheet-ready_2027-01_u_admin')?.status, 'sent');
+});
+
+// ---------------------------------------------------------------- ?sendMonthEnd= catch-up
+//
+// The 1st's emails for a month whose 1st was missed. Uses the sheets already
+// archived (production's 2026-12 sheets were made by the old 2nd-of-month run).
+
+/** A world where 2026-12 was archived but its 1st-of-month emails never went out. */
+async function missedFirst() {
+  const w = world(['2026-12']);
+  const staffUsers = STAFF.map((x) => ({ uid: x.uid, name: x.name, role: 'staff' }));
+  await archiveMonthSheets({ db: w.db, targetMonth: '2026-12', staffUsers, serverTimestamp: () => 'TS', mode: 'manual' });
+  return w;
+}
+const catchUp = (w, at = '2027-01-02T05:00:00Z', month = '2026-12') => runMonthEndCatchUp({
+  db: w.db, auth: w.auth, month, now: new Date(at), portalUrl: 'https://portal.example.test',
+  sendEmail: w.sendEmail, serverTimestamp: () => 'TS',
+});
+const reminderKeys = (w) => w.db.docs('reminderLog').map((d) => d.id).sort();
+
+test('sendMonthEnd=2026-12 on 2 Jan: own sheets to staff, link to the admin, all logged', async () => {
+  process.env.TZ = 'UTC';
+  const w = await missedFirst();
+  const archivesBefore = archiveState(w.db);
+  assert.deepEqual(reminderKeys(w), [], 'no reminderLog keys before');
+
+  const out = await catchUp(w);
+
+  assert.equal(out.ok, true);
+  assert.equal(out.dateKey, '2027-01-02');
+  assert.deepEqual(kinds(out), ['sheet-ready', 'team-sheet-ready']);
+  const staffMail = w.sent.filter((e) => e.to !== 'admin@example.test');
+  assert.deepEqual(staffMail.map((e) => e.to).sort(), STAFF.map((x) => x.email).sort());
+  assert.ok(staffMail.every((e) => e.attachments.length === 1 && e.attachments[0].filename.endsWith('_December_2026_Timesheet.xlsx')));
+  const adminMail = w.sent.filter((e) => e.to === 'admin@example.test');
+  assert.equal(adminMail.length, 1);
+  assert.deepEqual(adminMail[0].attachments, []);
+  assert.equal(archiveState(w.db), archivesBefore, 'send-only: no sheet rebuilt or rewritten');
+  assert.equal(w.db.get('snapshots', '2027-01-02'), undefined, 'no snapshot written');
+  assert.deepEqual(reminderKeys(w), [
+    'run_sheet-ready_2026-12_2027-01-02', 'run_team-sheet-ready_2026-12_2027-01-02',
+    'sheet-ready_2026-12_u_amal', 'sheet-ready_2026-12_u_bina', 'team-sheet-ready_2026-12_u_admin',
+  ]);
+  for (const k of ['sheet-ready_2026-12_u_amal', 'sheet-ready_2026-12_u_bina', 'team-sheet-ready_2026-12_u_admin']) {
+    assert.equal(w.db.get('reminderLog', k).status, 'sent');
+  }
+});
+
+test('sendMonthEnd twice, or the cron afterwards: nobody gets a second email', async () => {
+  process.env.TZ = 'UTC';
+  const w = await missedFirst();
+  await catchUp(w);
+  assert.equal(w.sent.length, 3);
+
+  const again = await catchUp(w, '2027-01-02T09:00:00Z');
+  assert.equal(w.sent.length, 3, 'second catch-up sends nothing');
+  for (const e of again.emails) assert.ok(e.skipped.filter((x) => x.reason === 'already sent').length >= 1);
+
+  // Even if the 1st's cron job ran for 2026-12 afterwards, the keys block it
+  const cron = await run(w, '2026-12-31T22:00:00Z');
+  assert.equal(w.sent.length, 3, 'the cron sends nothing twice either');
+  assert.ok(em(cron, 'sheet-ready').skipped.some((x) => x.uid === 'u_amal' && x.reason === 'already sent'));
+  assert.ok(em(cron, 'team-sheet-ready').skipped.some((x) => x.uid === 'u_admin' && x.reason === 'already sent'));
+});
+
+test('sendMonthEnd refuses, before sending or logging anything, when it is not a safe catch-up', async () => {
+  process.env.TZ = 'UTC';
+  const cases = [
+    ['an older month', await missedFirst(), '2027-01-02T05:00:00Z', '2026-11', /Only the month that has just closed \(2026-12\)/],
+    ['after the 7th', await missedFirst(), '2027-01-08T05:00:00Z', '2026-12', /first 7 days/],
+    ['a future month', await missedFirst(), '2027-01-02T05:00:00Z', '2027-01', /just closed/],
+    ['no team sheet', world(['2026-12']), '2027-01-02T05:00:00Z', '2026-12', /team sheet is not archived/],
+  ];
+  const noStaffSheet = await missedFirst();
+  noStaffSheet.db.store.delete('monthlyArchives/u_bina_2026-12');
+  cases.push(['a worked staff member without a sheet', noStaffSheet, '2027-01-02T05:00:00Z', '2026-12', /No archived 2026-12 sheet for u_bina/]);
+  for (const [label, w, at, month, msg] of cases) {
+    await assert.rejects(catchUp(w, at, month), msg, label);
+    assert.equal(w.sent.length, 0, `${label}: nothing sent`);
+    assert.deepEqual(reminderKeys(w), [], `${label}: nothing logged`);
+  }
+});
+
+test('handler dryRun=true&sendMonthEnd=2026-12 previews exactly what the real call then sends', async () => {
+  process.env.TZ = 'UTC';
+  const w = await missedFirst();
+  const before = frozen(w.db);
+  const preview = await viaHandler(w, { dryRun: 'true', sendMonthEnd: '2026-12' }, { at: '2027-01-02T05:00:00Z' });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.dryRun, true);
+  assert.equal(frozen(w.db), before, 'preview wrote nothing');
+  assert.equal(w.sent.length, 0, 'preview sent nothing');
+  for (const e of preview.body.emails) assert.equal(e.error, undefined);
+  assert.ok(preview.body.wouldWrite.every((x) => x.path.startsWith('reminderLog/')), 'would write only reminderLog');
+
+  const real = await viaHandler(w, { sendMonthEnd: '2026-12' }, { at: '2027-01-02T05:00:00Z' });
+  assert.equal(real.status, 200);
+  assert.equal(real.body.ok, true);
+  const summary = (list) => list.map((m) => [m.to, m.subject, m.attachments.length]).sort();
+  assert.deepEqual(summary(w.sent), summary(preview.body.wouldSend), 'the real send matches the preview');
+});
+
+test('handler rejects bad sendMonthEnd requests with 400', async () => {
+  process.env.TZ = 'UTC';
+  const w = await missedFirst();
+  const bad = [
+    { sendMonthEnd: '2026-1' },
+    { sendMonthEnd: '2026-12', archiveMonth: '2026-12' },
+    { sendMonthEnd: '2026-12', testEmail: 'a@example.test' },
+    { dryRun: 'true', sendMonthEnd: '2026-12', dryRunDate: '2027-01-01' },
+    { sendMonthEnd: '2026-11' },
+  ];
+  for (const q of bad) {
+    const { status } = await viaHandler(w, q, { at: '2027-01-02T05:00:00Z' });
+    assert.equal(status, 400, JSON.stringify(q));
+  }
+  assert.equal(w.sent.length, 0);
+  assert.deepEqual(reminderKeys(w), []);
 });
